@@ -22,6 +22,7 @@ import org.scalatest.TestSuite
 import play.api.Configuration
 import uk.gov.hmrc.mtdtransactionrisking.config.AppConfig
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.auth.{InteractionCredentials, RdsCredentials}
+
 import scala.concurrent.duration.FiniteDuration
 
 trait MockAppConfig extends MockFactory:
@@ -84,6 +85,9 @@ trait MockAppConfig extends MockFactory:
 
     def rdsLogPayloads: CallHandler[Boolean] =
       (() => mockAppConfig.rdsLogPayloads).expects()
+
+    def nrsLogPayloads: CallHandler[Boolean] =
+      (() => mockAppConfig.nrsLogPayloads).expects()
 
     def interactionsBaseUrl: CallHandler[String] =
       (() => mockAppConfig.interactionsBaseUrl).expects()

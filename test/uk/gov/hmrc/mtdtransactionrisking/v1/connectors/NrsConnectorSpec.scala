@@ -26,8 +26,10 @@ import uk.gov.hmrc.mtdtransactionrisking.v1.models.request.nrs.{Metadata, NrsSub
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.request.SubmissionResult
 import java.io.IOException
 import java.util.concurrent.TimeoutException
+import play.api.Logger
+import uk.gov.hmrc.play.bootstrap.tools.LogCapturing
 
-class NrsConnectorSpec extends ConnectorSpec with MockAppConfig with BeforeAndAfterAll with BeforeAndAfterEach:
+class NrsConnectorSpec extends ConnectorSpec with MockAppConfig with LogCapturing with BeforeAndAfterAll with BeforeAndAfterEach:
 
   private val path =
     "/nrs-orchestrator/submission"
@@ -74,14 +76,18 @@ class NrsConnectorSpec extends ConnectorSpec with MockAppConfig with BeforeAndAf
     wireMockServer.resetAll()
 
   private trait Test:
+    def logPayloads: Boolean = false
+
     MockedAppConfig.nrsSubmissionUrl
-      .returns(
-        s"http://localhost:${wireMockServer.port()}$path"
-      )
+      .returns(s"http://localhost:${wireMockServer.port()}$path")
       .anyNumberOfTimes()
 
     MockedAppConfig.nrsApiKey
       .returns(apiKey)
+      .anyNumberOfTimes()
+
+    MockedAppConfig.nrsLogPayloads
+      .returns(logPayloads)
       .anyNumberOfTimes()
 
     val httpClient: HttpClientV2 =
@@ -92,6 +98,15 @@ class NrsConnectorSpec extends ConnectorSpec with MockAppConfig with BeforeAndAf
         httpClient = httpClient,
         appConfig = mockAppConfig
       )
+
+    def stubAccepted(): Unit =
+      wireMockServer.stubFor(
+        post(urlPathEqualTo(path))
+          .willReturn(aResponse().withStatus(202).withBody("""{"nrSubmissionId":"9b13a911-8f41-4626-9182-89ee1de098c8"}"""))
+      )
+
+    def logMessages(events: List[ch.qos.logback.classic.spi.ILoggingEvent]): List[String] =
+      events.map(_.getFormattedMessage)
 
   "NrsConnector.submit" should:
 
@@ -146,6 +161,42 @@ class NrsConnectorSpec extends ConnectorSpec with MockAppConfig with BeforeAndAf
             equalToJson(submissionJson)
           )
       )
+
+    "log the submission as evidence with the token masked when logging is on" in new Test:
+      override def logPayloads: Boolean = true
+
+      stubAccepted()
+
+      withCaptureOfLoggingFrom(Logger(classOf[NrsConnector])) { events =>
+        await(connector.submit(submission, correlationId)) shouldBe SubmissionResult.Success
+
+        val evidence = logMessages(events).filter(_.contains("NRS submission evidence for vata-request-feedback"))
+
+        evidence should have size 1
+        evidence.head should include("nrsSubmissionId=9b13a911-8f41-4626-9182-89ee1de098c8")
+        evidence.head should include(submission.payload)
+        evidence.head should include("<masked>")
+      }
+
+    "not log the user bearer token" in new Test:
+      override def logPayloads: Boolean = true
+
+      stubAccepted()
+
+      withCaptureOfLoggingFrom(Logger(classOf[NrsConnector])) { events =>
+        await(connector.submit(submission, correlationId)) shouldBe SubmissionResult.Success
+
+        logMessages(events).foreach(_ should not include "vendor-token")
+      }
+
+    "not log the submission when evidence logging is off" in new Test:
+      stubAccepted()
+
+      withCaptureOfLoggingFrom(Logger(classOf[NrsConnector])) { events =>
+        await(connector.submit(submission, correlationId)) shouldBe SubmissionResult.Success
+
+        logMessages(events).exists(_.contains("NRS submission evidence")) shouldBe false
+      }
 
     "classify HTTP 429 as retryable" in new Test:
       wireMockServer.stubFor(
@@ -282,3 +333,17 @@ class NrsConnectorSpec extends ConnectorSpec with MockAppConfig with BeforeAndAf
         NrsConnector.isRetryableTransportFailure(
           new IllegalStateException("invalid request")
         ) shouldBe false
+
+    "NrsConnector evidence masking" should :
+
+      "keep the whole submission except the bearer token" in :
+        val logged = NrsConnector.withMaskedToken(submission)
+
+        (logged \ "payload").as[String] shouldBe submission.payload
+        (logged \ "metadata" \ "notableEvent").as[String] shouldBe "vata-request-feedback"
+        (logged \ "metadata" \ "searchKeys" \ "vrn").as[String] shouldBe "123456789"
+        (logged \ "metadata" \ "identityData" \ "internalId").as[String] shouldBe "internal-id"
+        (logged \ "metadata" \ "userAuthToken").as[String] shouldBe "<masked>"
+        Json.stringify(logged) should not include "vendor-token"
+
+

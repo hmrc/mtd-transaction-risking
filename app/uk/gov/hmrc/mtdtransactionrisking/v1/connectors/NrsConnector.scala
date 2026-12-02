@@ -18,8 +18,7 @@ package uk.gov.hmrc.mtdtransactionrisking.v1.connectors
 
 import play.api.Logging
 import play.api.http.Status.{ACCEPTED, INTERNAL_SERVER_ERROR, TOO_MANY_REQUESTS}
-import scala.util.control.NonFatal
-import play.api.libs.json.Json
+import play.api.libs.json.{JsObject, JsValue, Json}
 import play.api.libs.ws.writeableOf_JsValue
 import uk.gov.hmrc.http.HttpReads.Implicits.*
 import uk.gov.hmrc.http.client.HttpClientV2
@@ -35,6 +34,7 @@ import javax.inject.{Inject, Singleton}
 import scala.annotation.tailrec
 import scala.concurrent.{ExecutionContext, Future}
 import scala.util.Try
+import scala.util.control.NonFatal
 
 @Singleton
 class NrsConnector @Inject() (
@@ -63,8 +63,17 @@ class NrsConnector @Inject() (
       .map { response =>
         response.status match
           case ACCEPTED =>
-            val nrsSubmissionId = Try((response.json \ "nrSubmissionId").asOpt[String]).toOption.flatten
-            logger.info(s"$prefix NRS submission accepted for $event, nrsSubmissionId=${nrsSubmissionId.getOrElse("<not returned>")}")
+            val nrsSubmissionId =
+              Try((response.json \ "nrSubmissionId").asOpt[String]).toOption.flatten.getOrElse("<not returned>")
+
+            logger.info(s"$prefix NRS submission accepted for $event, nrsSubmissionId=$nrsSubmissionId")
+
+            if appConfig.nrsLogPayloads then
+              logger.info(
+                s"$prefix NRS submission evidence for $event, nrsSubmissionId=$nrsSubmissionId: " +
+                  Json.stringify(NrsConnector.withMaskedToken(nrsSubmission))
+              )
+
             SubmissionResult.Success
 
           case status if status == TOO_MANY_REQUESTS || status == NrsConnector.CLIENT_CLOSED_REQUEST || status >= INTERNAL_SERVER_ERROR =>
@@ -102,3 +111,8 @@ object NrsConnector:
             case _                             => false
 
     hasRetryableCause(error)
+
+  private[connectors] def withMaskedToken(submission: NrsSubmission): JsValue =
+    val json = Json.toJson(submission).as[JsObject]
+    val metadata = (json \ "metadata").as[JsObject] ++ Json.obj("userAuthToken" -> "<masked>")
+    json ++ Json.obj("metadata" -> metadata)
