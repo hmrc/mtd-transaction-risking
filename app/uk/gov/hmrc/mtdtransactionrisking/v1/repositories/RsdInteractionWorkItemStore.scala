@@ -51,3 +51,5 @@ trait RsdInteractionWorkItemStore:
   def completeAndDelete(
       id: ObjectId
   ): Future[Boolean]
+  
+  def requeuePermanentlyFailed(id: ObjectId): Future[Boolean]

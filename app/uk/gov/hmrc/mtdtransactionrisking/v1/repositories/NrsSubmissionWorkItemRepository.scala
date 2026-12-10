@@ -17,17 +17,16 @@
 package uk.gov.hmrc.mtdtransactionrisking.v1.repositories
 
 import org.bson.conversions.Bson
-import org.mongodb.scala.model.Filters
-import org.mongodb.scala.model.Indexes
-import org.mongodb.scala.model.{IndexModel, IndexOptions, Updates}
+import org.mongodb.scala.model.*
 import play.api.libs.json.OFormat
+import uk.gov.hmrc.crypto.{Decrypter, Encrypter}
 import uk.gov.hmrc.mongo.MongoComponent
 import uk.gov.hmrc.mongo.workitem.{ProcessingStatus, WorkItem, WorkItemFields, WorkItemRepository}
 import uk.gov.hmrc.mtdtransactionrisking.config.AppConfig
 import uk.gov.hmrc.mtdtransactionrisking.utils.IdGenerator.CorrelationId
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.request.nrs.{NrsSubmission, NrsSubmissionWorkItem}
+import uk.gov.hmrc.mtdtransactionrisking.v1.scheduling.PermanentlyFailedRequeue
 import uk.gov.hmrc.mtdtransactionrisking.v1.services.NrsRetryPolicy
-import uk.gov.hmrc.crypto.{Decrypter, Encrypter}
 
 import java.time.{Clock, Duration, Instant}
 import java.util.Date
@@ -56,16 +55,11 @@ class NrsSubmissionWorkItemRepository @Inject() (
         )
       )
     )
-    with NrsSubmissionWorkItemStore:
+    with NrsSubmissionWorkItemStore
+    with PermanentlyFailedRequeue[NrsSubmissionWorkItem]:
 
-  override def now(): Instant =
-    Instant.now(clock)
-
-  override val inProgressRetryAfter: Duration =
-    Duration.ofMillis(appConfig.nrsRetryInProgressRetryAfter.toMillis)
-
-  override lazy val requiresTtlIndex: Boolean =
-    true
+  override lazy val requiresTtlIndex: Boolean = true
+  override val inProgressRetryAfter: Duration = Duration.ofMillis(appConfig.nrsRetryInProgressRetryAfter.toMillis)
 
   def enqueueRetryableFailure(
       submission: NrsSubmission,
@@ -86,6 +80,8 @@ class NrsSubmissionWorkItemRepository @Inject() (
       initialState = _ => ProcessingStatus.PermanentlyFailed
     )
 
+  override def now(): Instant = Instant.now(clock)
+
   def pullDue(): Future[Option[WorkItem[NrsSubmissionWorkItem]]] =
     pullOutstanding(
       failedBefore = now(),
@@ -95,11 +91,8 @@ class NrsSubmissionWorkItemRepository @Inject() (
   def markRetryableFailure(
       workItem: WorkItem[NrsSubmissionWorkItem]
   ): Future[Boolean] =
-    val completedRetryNumber =
-      workItem.failureCount + 1
-
-    val retriesExhausted =
-      retryPolicy.isExhaustedAfterFailure(completedRetryNumber)
+    val completedRetryNumber = workItem.failureCount + 1
+    val retriesExhausted = retryPolicy.isExhaustedAfterFailure(completedRetryNumber)
 
     val status =
       if retriesExhausted then ProcessingStatus.PermanentlyFailed
