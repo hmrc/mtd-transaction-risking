@@ -89,7 +89,7 @@ Do this as soon as the replay has run. If the IDs stay in config and an item fai
 
 ## Troubleshooting
 
-**"not requeued: not found, or not permanently failed"**
+"not requeued: not found or not permanently failed"
 
 - Another instance already replayed it. Check for a "requeued" line for the same ID.
 - It was already delivered and deleted.
@@ -97,12 +97,11 @@ Do this as soon as the replay has run. If the IDs stay in config and an item fai
 - It is still in its retry schedule and hasn't failed permanently yet.
 - It is in the wrong list (an NRS ID in the RSD list, or the other way round) or the config is for a different environment.
 
-**"is not a valid work item id"**
+"is not a valid work item id"
 
 The value isn't a 24-character hex ObjectId. Check for spaces, quotes or a truncated copy and paste.
 
-**Nothing logged**
-
+Nothing logged
 - Check the IDs are in the right environment's app-config and that the deploy picked them up.
 - Check the keys are spelt exactly `nrs-retry.requeue-on-startup.ids.<n>` or `rsd-retry.requeue-on-startup.ids.<n>`.
 
