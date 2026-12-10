@@ -15,17 +15,18 @@ relevant feedback before submission.
 - **VAT Assist**: the public-facing name for the service as seen by vendors and end users
 - **VRN**: VAT Registration Number, a nine-digit identifier for a VAT-registered business
 - **periodKey**: a four-character alphanumeric string identifying the VAT return period,
-  obtained from the VAT obligations endpoint on the VAT (MTD) API after a generate report request is validated.
+  obtained from the VAT obligations endpoint on the VAT (MTD) API after a generate report request is validated
 - **RDS**: the SAS risking decision service that generates the feedback report and records
   acknowledgements
 - **RSD**: the interactions datastore where each report and acknowledgement is recorded for
   case workers
-- **NRS** — Non-Repudiation Service where events are submitted via the NRS orchestrator
-- **Feedback stub** — the VAT Assist stub that returns `reportId`, `correlationId`,
+- **NRS**: the Non-Repudiation Service where events are submitted via the NRS orchestrator
+- **Feedback stub**: the VAT Assist stub that returns `reportId`, `correlationId`,
   and English and Welsh feedback messages when External Test stubs are enabled
-- **Gov-Test-Scenario** — an HTTP request header used in external test environments to select
-  which canned scenario the stub returns; forwarded downstream by this service via
+- **Gov-Test-Scenario**: an HTTP request header used in external test environments to select
+  which stubbed scenario mtd-transaction-risking-stub returns forwarded by this service via
   `environmentHeaders` configuration
+- **Work item**: a failed RSD or NRS call saved in MongoDB so it can be retried
 
 ## How it works
 
@@ -50,12 +51,22 @@ relevant feedback before submission.
 3. On acceptance return `204`, then asynchronously store the interaction in **RSD** and, if
    NRS is enabled, submit the `vata-acknowledge-report` NRS event.
 
-### NRS retries
+### RSD and NRS retries
 
-When an NRS submission fails with a retryable error (429, 499, 5xx, timeout), it is stored as
-an encrypted work item in MongoDB and retried by a scheduler with exponential backoff and
-jitter. Permanent failures are retained for investigation. Retries are controlled by the
-`nrs-retry` feature switch and configuration block.
+When an RSD or NRS call fails with a retryable error (for NRS: 429, 499, 5xx or a timeout) it is
+stored as an encrypted work item in MongoDB and retried.
+
+| | Retries | Time until the last retry |
+|---|---|---|
+| RSD | 10, starting at 5 minutes and doubling | about 3 days 13 hours |
+| NRS | 10, starting at 10 minutes and doubling, with jitter | about 7 days 2 hours |
+
+Items that fail every retry, or get a non-retryable response, are marked permanently failed and
+kept for 28 days. Once the cause is fixed they can be replayed by listing their IDs in config.
+Retries are controlled by the `rsd-retry` and `nrs-retry` feature switches and configuration blocks.
+
+See [NRS and RSD retry mechanism](docs/retry-mechanism.md) and
+[Replaying permanently failed work items](docs/replay-failed-work-items.md).
 
 ## Technical documentation
 
@@ -64,7 +75,7 @@ It runs on port **9858** by default.
 
 ### Running the app
 
-MongoDB must be running locally (used for NRS retry work items).
+MongoDB must be running locally (used for RSD and NRS retry work items).
 
 ```bash
 sbt run
@@ -78,7 +89,7 @@ Verify it is running:
 curl http://localhost:9858/ping/ping
 ```
 
-Downstream services default to `localhost:9859`, which is where
+Downstream services default to `localhost:9859` which is where
 [mtd-transaction-risking-stub](https://github.com/hmrc/mtd-transaction-risking-stub) runs.
 
 ### Feature switches
@@ -90,23 +101,26 @@ Feature switches are configured in `application.conf` under the `feature-switch`
 | `version-1.enabled` | `true` | Enables v1 routing via the `Accept` header |
 | `auth.enabled` | `true` | Enables MTD VAT enrolment authentication. Set to `false` locally to bypass auth |
 | `external-test-stubs.enabled` | `false` | Routes both feedback and acknowledgement to the External Test stubs instead of the normal downstream flow |
+| `rsd-retry.enabled` | `false` | Stores failed RSD calls and runs the scheduler that retries them |
 | `nrs-submission.enabled` | `false` | Submits NRS notable events for feedback and acknowledgements |
 | `nrs-retry.enabled` | `false` | Runs the scheduler that retries failed NRS submissions |
 
 To bypass auth locally, set `auth.enabled = false` in `application.conf`.
 
 External Test must set `feature-switch.external-test-stubs.enabled = true` in its app-config
-and configure both `microservice.services.feedback-stub` and `microservice.services.acknowledge-stub`,
+and configure both `microservice.services.feedback-stub` and `microservice.services.acknowledge-stub` and
 including their `submit-url` and `environmentHeaders`. Both URLs are required at startup when enabled.
 
-When either NRS switch is enabled, `nrs-retry.crypto.key` must be configured (it encrypts the
-stored submissions). The service fails at startup if it is missing. Each environment should set
-both switches explicitly in its app-config, and only environments that use NRS should hold the
-key and NRS configuration.
+Stored work items are encrypted so the service fails at startup if a key is missing:
+
+- when `rsd-retry` is enabled `rsd-retry.crypto.key` must be configured
+- when either NRS switch is enabled `nrs-retry.crypto.key` must be configured and when
+  `nrs-submission` is enable `microservice.services.nrs-orchestrator.api-key` must be too
+
+Each environment  set these switches explicitly in the conf files 
 
 ### Endpoints
 
-#### Common headers
 
 | Header | Value |
 |---|---|
@@ -144,7 +158,7 @@ return fields corresponding to boxes 1–9 on a paper VAT return.
 }
 ```
 
-**Response (200, with feedback):**
+**Response (200 with feedback):**
 
 ```json
 {
@@ -177,7 +191,7 @@ return fields corresponding to boxes 1–9 on a paper VAT return.
 }
 ```
 
-**Response (200, no feedback):** RDS returns a single item `0` message in each language.
+**Response (200 no feedback):** RDS returns a single item `0` message in each language.
 `path` is omitted for item `0`, and no NRS events are submitted.
 
 ```json
@@ -201,11 +215,10 @@ return fields corresponding to boxes 1–9 on a paper VAT return.
 
 **Notes:**
 
-| Field | Notes                                                                                                              |
-|---|--------------------------------------------------------------------------------------------------------------------|
-| `reportId` | The RDS `feedbackId`; pass it to the acknowledge endpoint                                                          |
-| `correlationId` | The RDS correlation id, 64 hex characters; pass it to the acknowledge endpoint. Omitted if RDS does not return one |
-                                              |
+| Field | Notes |
+|---|---|
+| `reportId` | The RDS `feedbackId` pass it to the acknowledge endpoint |
+| `correlationId` | The RDS correlation id 64 hex characters pass it to the acknowledge endpoint. Omitted if RDS does not return one |
 
 #### `POST /acknowledge/:vrn/:reportId/:correlationId?presentedDateTime=...`
 
@@ -232,14 +245,13 @@ Records that the feedback for a report was presented to the user. No request bod
 
 Validation errors are returned before any downstream call is made.
 
-
 ### Running the test suite
 
 ```bash
 # Unit tests
 sbt test
 
-# Integration tests
+# Integration tests (need MongoDB running locally)
 sbt it/test
 
 # All tests with coverage report
@@ -249,11 +261,18 @@ sbt clean compile coverage test it/test coverageReport
 The coverage report is written to
 `target/scala-3.3.6/scoverage-report/index.html`.
 
+## Runbooks
+
+- [NRS and RSD retry mechanism](docs/retry-mechanism.md): how failed calls are stored and
+  retried, the retry schedules, configuration and how to check the queues
+- [Replaying permanently failed work items](docs/replay-failed-work-items.md): how to send
+  permanently failed RSD or NRS work items again once the cause is fixed
+
 ## Related services
 
-- [vat-api](https://github.com/hmrc/vat-api) — VAT return submission and validation
-- [mtd-transaction-risking-stub](https://github.com/hmrc/mtd-transaction-risking-stub) —
-  Stub for local and external test environments (feedback, insights, RDS, RSD and NRS)
+- [vat-api](https://github.com/hmrc/vat-api): VAT return submission and validation
+- [mtd-transaction-risking-stub](https://github.com/hmrc/mtd-transaction-risking-stub):
+  stub for local and external test environments (feedback, insights, RDS, RSD and NRS)
 
 ## Licence
 

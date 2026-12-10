@@ -26,11 +26,11 @@ The original call is not counted as a retry. `failureCount` counts failed retrie
 
 ## Which failures are retried
 
-| Result | What happens |
-|---|---|
-| Success (RSD 2xx, NRS 202) | Delivered, nothing stored or work item deleted |
-| 5xx, timeout, connection error | Retryable: scheduled again |
-| 4xx, for example 400 or 422 | Not retryable: permanently failed straight away |
+| Result                                   | What happens |
+|------------------------------------------|---|
+| Success (RSD 2xx, NRS 202)               | Delivered, nothing stored or work item deleted |
+| 429, 499, 5xx, timeout, connection error | Retryable: scheduled again |
+| Any other 4xx e.g. 400 or 422            | Not retryable: permanently failed straight away |
 
 Check this table against `RsdConnector` and `NrsConnector` if the response handling changes.
 
