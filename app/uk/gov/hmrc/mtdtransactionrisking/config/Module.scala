@@ -19,8 +19,8 @@ package uk.gov.hmrc.mtdtransactionrisking.config
 import play.api.inject.{Binding, Module as AppModule}
 import play.api.{Configuration, Environment}
 import uk.gov.hmrc.crypto.{Decrypter, Encrypter}
-import uk.gov.hmrc.mtdtransactionrisking.v1.scheduling.{RsdRetryScheduler, NrsRetryScheduler}
-import uk.gov.hmrc.mtdtransactionrisking.v1.services.{ConfiguredRsdRetryPolicy, ConfiguredNrsRetryPolicy, NrsRetryPolicy, RsdRetryPolicy}
+import uk.gov.hmrc.mtdtransactionrisking.v1.scheduling.{NrsRetryScheduler, ReplayFailedWorkItems, RsdRetryScheduler}
+import uk.gov.hmrc.mtdtransactionrisking.v1.services.{ConfiguredNrsRetryPolicy, ConfiguredRsdRetryPolicy, NrsRetryPolicy, RsdRetryPolicy}
 
 import java.time.Clock
 
@@ -29,7 +29,7 @@ class Module extends AppModule:
   override def bindings(
       environment: Environment,
       configuration: Configuration
-  ): Seq[Binding[_]] =
+  ): Seq[Binding[?]] =
     bind[Clock].toInstance(Clock.systemDefaultZone) ::
       bind[AppConfig].to[AppConfigImpl].eagerly() ::
       bind[Encrypter & Decrypter].toProvider[CryptoProvider] ::
@@ -38,4 +38,5 @@ class Module extends AppModule:
       bind[RsdRetryPolicy].to[ConfiguredRsdRetryPolicy] ::
       bind[NrsRetryScheduler].toSelf.eagerly() ::
       bind[RsdRetryScheduler].toSelf.eagerly() ::
+      bind[ReplayFailedWorkItems].toSelf.eagerly() ::
       Nil

@@ -17,18 +17,16 @@
 package uk.gov.hmrc.mtdtransactionrisking.v1.repositories
 
 import org.bson.conversions.Bson
-import org.mongodb.scala.model.Filters
-import org.mongodb.scala.model.Indexes
-import org.mongodb.scala.model.{IndexModel, IndexOptions, Updates}
+import org.mongodb.scala.model.*
 import play.api.libs.json.OFormat
 import uk.gov.hmrc.mongo.MongoComponent
 import uk.gov.hmrc.mongo.workitem.{ProcessingStatus, WorkItem, WorkItemFields, WorkItemRepository}
-import uk.gov.hmrc.mtdtransactionrisking.config.AppConfig
+import uk.gov.hmrc.mtdtransactionrisking.config.{AppConfig, RsdCrypto}
 import uk.gov.hmrc.mtdtransactionrisking.utils.IdGenerator.CorrelationId
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.request.Interaction
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.request.rsd.RsdInteractionWorkItem
+import uk.gov.hmrc.mtdtransactionrisking.v1.scheduling.PermanentlyFailedRequeue
 import uk.gov.hmrc.mtdtransactionrisking.v1.services.RsdRetryPolicy
-import uk.gov.hmrc.mtdtransactionrisking.config.RsdCrypto
 
 import java.time.{Clock, Duration, Instant}
 import java.util.Date
@@ -60,18 +58,11 @@ class RsdInteractionWorkItemRepository @Inject() (
         )
       )
     )
-    with RsdInteractionWorkItemStore:
+    with RsdInteractionWorkItemStore
+    with PermanentlyFailedRequeue[RsdInteractionWorkItem]:
 
-  override def now(): Instant =
-    Instant.now(clock)
-
-  override val inProgressRetryAfter: Duration =
-    Duration.ofMillis(
-      appConfig.rsdRetryInProgressRetryAfter.toMillis
-    )
-
-  override lazy val requiresTtlIndex: Boolean =
-    true
+  override lazy val requiresTtlIndex: Boolean = true
+  override val inProgressRetryAfter: Duration = Duration.ofMillis(appConfig.rsdRetryInProgressRetryAfter.toMillis)
 
   override def enqueueRetryableFailure(
       interaction: Interaction,
@@ -106,19 +97,16 @@ class RsdInteractionWorkItemRepository @Inject() (
       availableBefore = now()
     )
 
+  override def now(): Instant = Instant.now(clock)
+
   override def markRetryableFailure(
       workItem: WorkItem[RsdInteractionWorkItem]
   ): Future[Boolean] =
-    val completedRetryNumber =
-      workItem.failureCount + 1
+    val completedRetryNumber = workItem.failureCount + 1
 
-    val retriesExhausted =
-      retryPolicy.isExhaustedAfterFailure(
-        completedRetryNumber
-      )
+    val retriesExhausted = retryPolicy.isExhaustedAfterFailure(completedRetryNumber)
 
-    val status =
-      if retriesExhausted then ProcessingStatus.PermanentlyFailed
+    val status = if retriesExhausted then ProcessingStatus.PermanentlyFailed
       else ProcessingStatus.Failed
 
     val updates =
