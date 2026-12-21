@@ -18,7 +18,7 @@ package uk.gov.hmrc.mtdtransactionrisking.routing
 
 import com.google.inject.ImplementedBy
 import play.api.routing.Router
-import uk.gov.hmrc.mtdtransactionrisking.config.{AppConfig, AuthFeature, FeatureSwitch}
+import uk.gov.hmrc.mtdtransactionrisking.config.{AppConfig, FeatureSwitch}
 import uk.gov.hmrc.mtdtransactionrisking.definition.Versions.VERSION_1
 import uk.gov.hmrc.mtdtransactionrisking.utils.Logging
 
@@ -38,7 +38,6 @@ case class VersionRoutingMapImpl @Inject() (appConfig: AppConfig, defaultRouter:
   val featureSwitch: FeatureSwitch = FeatureSwitch(appConfig.featureSwitch)
 
   logger.info(s"[VersionRoutingMapImpl] Using feature-switch version-1::${featureSwitch.isVersionEnabled(VERSION_1)}")
-  logger.info(s"[VersionRoutingMapImpl] Using feature-switch auth::${featureSwitch.isEnabled(AuthFeature)}")
 
   val map: Map[String, Router] = Map(
     VERSION_1 -> {

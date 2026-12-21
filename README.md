@@ -75,6 +75,9 @@ It runs on port **9858** by default.
 
 ### Running the app
 
+To call the service locally get a bearer token from auth-login-stub 
+for a user with the `HMRC-MTD-VAT` enrolment, and send it in the `Authorization` header.
+
 MongoDB must be running locally (used for RSD and NRS retry work items).
 
 ```bash
@@ -99,13 +102,10 @@ Feature switches are configured in `application.conf` under the `feature-switch`
 | Switch | Default | Description |
 |---|---|---|
 | `version-1.enabled` | `true` | Enables v1 routing via the `Accept` header |
-| `auth.enabled` | `true` | Enables MTD VAT enrolment authentication. Set to `false` locally to bypass auth |
 | `external-test-stubs.enabled` | `false` | Routes both feedback and acknowledgement to the External Test stubs instead of the normal downstream flow |
 | `rsd-retry.enabled` | `false` | Stores failed RSD calls and runs the scheduler that retries them |
 | `nrs-submission.enabled` | `false` | Submits NRS notable events for feedback and acknowledgements |
 | `nrs-retry.enabled` | `false` | Runs the scheduler that retries failed NRS submissions |
-
-To bypass auth locally, set `auth.enabled = false` in `application.conf`.
 
 External Test must set `feature-switch.external-test-stubs.enabled = true` in its app-config
 and configure both `microservice.services.feedback-stub` and `microservice.services.acknowledge-stub` and

@@ -20,10 +20,10 @@ import play.api.Configuration
 import play.api.libs.json.Json
 import play.api.mvc.*
 import play.api.mvc.Results.{BadRequest, Forbidden, Unauthorized}
+import uk.gov.hmrc.auth.core.*
 import uk.gov.hmrc.auth.core.authorise.Predicate
 import uk.gov.hmrc.auth.core.retrieve.v2.Retrievals.*
 import uk.gov.hmrc.auth.core.retrieve.{ItmpAddress, ItmpName, ~}
-import uk.gov.hmrc.auth.core.*
 import uk.gov.hmrc.http.HeaderCarrier
 import uk.gov.hmrc.mtdtransactionrisking.utils.IdGenerator.CorrelationId
 import uk.gov.hmrc.mtdtransactionrisking.utils.{IdGenerator, Logging}
@@ -47,11 +47,6 @@ class VATAuthAction @Inject() (override val authConnector: AuthConnector, config
     extends AuthorisedFunctions
     with Logging:
 
-  private val authEnabled: Boolean =
-    configuration
-      .getOptional[Boolean]("feature-switch.auth.enabled")
-      .getOrElse(true)
-
   private val vrnRegex = """^\d{9}$"""
 
   def authorisedFor(requestedVRN: String): ActionBuilder[AuthenticatedVATRequest, AnyContent] =
@@ -66,10 +61,7 @@ class VATAuthAction @Inject() (override val authConnector: AuthConnector, config
 
         val correlationId: CorrelationId = IdGenerator.generateId()
 
-        if !authEnabled then
-          logger.warn("[VATAuthAction] Auth disabled via feature switch")
-          block(AuthenticatedVATRequest(request, "local-test-user", requestedVRN, None, None))
-        else if !requestedVRN.matches(vrnRegex) then
+        if !requestedVRN.matches(vrnRegex) then
           logger.warn("[VATAuthAction] VRN format invalid")
           Future.successful(
             BadRequest(Json.toJson(ErrorWrapper(correlationId, VrnFormatError)))
