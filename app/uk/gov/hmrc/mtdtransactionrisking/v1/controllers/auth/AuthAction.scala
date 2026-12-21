@@ -16,7 +16,6 @@
 
 package uk.gov.hmrc.mtdtransactionrisking.v1.controllers.auth
 
-import play.api.Configuration
 import play.api.libs.json.Json
 import play.api.mvc.*
 import play.api.mvc.Results.{BadRequest, Forbidden, Unauthorized}
@@ -42,7 +41,7 @@ case class AuthenticatedVATRequest[A](
     identityData: Option[IdentityData]
 ) extends WrappedRequest[A](request)
 
-class VATAuthAction @Inject() (override val authConnector: AuthConnector, configuration: Configuration, bodyParser: BodyParsers.Default)(using
+class VATAuthAction @Inject() (override val authConnector: AuthConnector, bodyParser: BodyParsers.Default)(using
     ec: ExecutionContext)
     extends AuthorisedFunctions
     with Logging:

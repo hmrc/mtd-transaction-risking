@@ -17,246 +17,103 @@
 package uk.gov.hmrc.mtdtransactionrisking.v1.scheduling
 
 import com.typesafe.config.ConfigFactory
-import org.apache.pekko.actor.{ActorSystem, Cancellable, Scheduler}
-import org.mockito.ArgumentCaptor
-import org.mockito.ArgumentMatchers.{any, eq as eqTo}
-import org.mockito.Mockito.{verify, verifyNoInteractions, when}
+import org.apache.pekko.actor.ActorSystem
+import org.mockito.Mockito
+import org.mockito.Mockito.{clearInvocations, verify, when}
+import org.scalatest.BeforeAndAfterEach
 import org.scalatestplus.mockito.MockitoSugar
 import play.api.Configuration
-import play.api.inject.ApplicationLifecycle
+import play.api.inject.DefaultApplicationLifecycle
 import uk.gov.hmrc.mtdtransactionrisking.config.AppConfig
 import uk.gov.hmrc.mtdtransactionrisking.support.UnitSpec
 import uk.gov.hmrc.mtdtransactionrisking.v1.services.NrsService
 
-import scala.concurrent.ExecutionContext
-import scala.concurrent.ExecutionContext.Implicits.global
-import scala.concurrent.Future
+import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
 import scala.concurrent.duration.*
+import scala.concurrent.{Future, Promise}
 
-class NrsRetrySchedulerSpec extends UnitSpec, MockitoSugar:
+class NrsRetrySchedulerSpec extends UnitSpec, MockitoSugar, BeforeAndAfterEach:
 
-  private val initialDelay =
-    1.minute
+  private val initialDelay = 10.millis
+  private val interval = 20.millis
 
-  private val interval =
-    30.seconds
+  private val waitFor = 2000
+  private val watchFor = 300
+
+  private val actorSystems = new ConcurrentLinkedQueue[ActorSystem]()
+
+  override def afterEach(): Unit =
+    try
+      Iterator
+        .continually(actorSystems.poll())
+        .takeWhile(_ != null)
+        .foreach(actorSystem => await(actorSystem.terminate()))
+    finally super.afterEach()
 
   private def featureSwitch(enabled: Boolean): Option[Configuration] =
-    Some(
-      Configuration(
-        ConfigFactory.parseString(
-          s"nrs-retry.enabled = $enabled"
-        )
-      )
-    )
+    Some(Configuration(ConfigFactory.parseString(s"nrs-retry.enabled = $enabled")))
 
-  private def createSchedulerMocks() =
-    (
-      mock[ActorSystem],
-      mock[Scheduler],
-      mock[ApplicationLifecycle],
-      mock[AppConfig],
-      mock[NrsService],
-      mock[Cancellable]
-    )
+  private class Setup(enabled: Boolean = true):
+    val actorSystem: ActorSystem = ActorSystem(s"nrs-retry-scheduler-spec-${UUID.randomUUID()}")
+    actorSystems.add(actorSystem)
 
-  private def configureEnabledScheduler(
-      actorSystem: ActorSystem,
-      pekkoScheduler: Scheduler,
-      appConfig: AppConfig,
-      nrsService: NrsService,
-      cancellable: Cancellable
-  ): Unit =
-    when(appConfig.featureSwitch)
-      .thenReturn(featureSwitch(enabled = true))
+    val lifecycle: DefaultApplicationLifecycle = new DefaultApplicationLifecycle()
+    val appConfig: AppConfig = mock[AppConfig]
+    val nrsService: NrsService = mock[NrsService]
 
-    when(appConfig.nrsRetryInitialDelay)
-      .thenReturn(initialDelay)
+    when(appConfig.featureSwitch).thenReturn(featureSwitch(enabled))
+    when(appConfig.nrsRetryInitialDelay).thenReturn(initialDelay)
+    when(appConfig.nrsRetryInterval).thenReturn(interval)
+    when(nrsService.processDueWorkItems()).thenReturn(Future.unit)
 
-    when(appConfig.nrsRetryInterval)
-      .thenReturn(interval)
+    def startScheduler(): Unit =
+      new NrsRetryScheduler(actorSystem, lifecycle, appConfig, nrsService)
 
-    when(actorSystem.scheduler)
-      .thenReturn(pekkoScheduler)
+  "NrsRetryScheduler" when:
 
-    when(
-      pekkoScheduler.scheduleAtFixedRate(
-        eqTo(initialDelay),
-        eqTo(interval)
-      )(any[Runnable])(any[ExecutionContext])
-    ).thenReturn(cancellable)
+    "retry is enabled" should:
 
-    when(nrsService.processDueWorkItems())
-      .thenReturn(Future.successful(()))
+      "run the retry worker repeatedly" in new Setup():
+        startScheduler()
 
-  "NrsRetryScheduler" should:
+        verify(nrsService, Mockito.timeout(waitFor).atLeast(2)).processDueWorkItems()
 
-    "schedule processing with the configured initial delay and interval when retry is enabled" in:
-      val (
-        actorSystem,
-        pekkoScheduler,
-        lifecycle,
-        appConfig,
-        nrsService,
-        cancellable
-      ) = createSchedulerMocks()
+      "keep running after a run fails" in new Setup():
+        when(nrsService.processDueWorkItems()).thenReturn(Future.failed(new RuntimeException("Mongo unavailable")))
 
-      configureEnabledScheduler(
-        actorSystem,
-        pekkoScheduler,
-        appConfig,
-        nrsService,
-        cancellable
-      )
+        startScheduler()
 
-      new NrsRetryScheduler(
-        actorSystem = actorSystem,
-        applicationLifecycle = lifecycle,
-        appConfig = appConfig,
-        nrsService = nrsService
-      )
+        verify(nrsService, Mockito.timeout(waitFor).atLeast(2)).processDueWorkItems()
 
-      verify(pekkoScheduler).scheduleAtFixedRate(
-        eqTo(initialDelay),
-        eqTo(interval)
-      )(any[Runnable])(any[ExecutionContext])
+      "keep running when the run throws before returning a Future" in new Setup():
+        when(nrsService.processDueWorkItems()).thenThrow(new RuntimeException("bad config"))
 
-    "not schedule processing when the retry switch is disabled" in:
-      val (
-        actorSystem,
-        pekkoScheduler,
-        lifecycle,
-        appConfig,
-        nrsService,
-        _
-      ) = createSchedulerMocks()
+        startScheduler()
 
-      when(appConfig.featureSwitch)
-        .thenReturn(featureSwitch(enabled = false))
+        verify(nrsService, Mockito.timeout(waitFor).atLeast(2)).processDueWorkItems()
 
-      when(actorSystem.scheduler)
-        .thenReturn(pekkoScheduler)
+      "not start another run while the previous run is still in progress" in new Setup():
+        // A run that never finishes
+        when(nrsService.processDueWorkItems()).thenReturn(Promise[Unit]().future)
 
-      new NrsRetryScheduler(
-        actorSystem = actorSystem,
-        applicationLifecycle = lifecycle,
-        appConfig = appConfig,
-        nrsService = nrsService
-      )
+        startScheduler()
 
-      verifyNoInteractions(pekkoScheduler)
+        verify(nrsService, Mockito.timeout(waitFor)).processDueWorkItems()
+        verify(nrsService, Mockito.after(watchFor).times(1)).processDueWorkItems()
 
-    "invoke processDueWorkItems when the scheduled task runs" in:
-      val (
-        actorSystem,
-        pekkoScheduler,
-        lifecycle,
-        appConfig,
-        nrsService,
-        cancellable
-      ) = createSchedulerMocks()
+      "stop running when the application stops" in new Setup():
+        startScheduler()
+        verify(nrsService, Mockito.timeout(waitFor)).processDueWorkItems()
 
-      configureEnabledScheduler(
-        actorSystem,
-        pekkoScheduler,
-        appConfig,
-        nrsService,
-        cancellable
-      )
+        await(lifecycle.stop())
+        clearInvocations(nrsService)
 
-      new NrsRetryScheduler(
-        actorSystem = actorSystem,
-        applicationLifecycle = lifecycle,
-        appConfig = appConfig,
-        nrsService = nrsService
-      )
+        verify(nrsService, Mockito.after(watchFor).never()).processDueWorkItems()
 
-      val runnableCaptor =
-        ArgumentCaptor.forClass(classOf[Runnable])
+    "retry is disabled" should:
 
-      verify(pekkoScheduler).scheduleAtFixedRate(
-        eqTo(initialDelay),
-        eqTo(interval)
-      )(runnableCaptor.capture())(any[ExecutionContext])
+      "not run the retry worker" in new Setup(enabled = false):
+        startScheduler()
 
-      runnableCaptor.getValue.run()
-
-      verify(nrsService).processDueWorkItems()
-
-    "cancel the scheduled task when the application stops" in:
-      val (
-        actorSystem,
-        pekkoScheduler,
-        lifecycle,
-        appConfig,
-        nrsService,
-        cancellable
-      ) = createSchedulerMocks()
-
-      configureEnabledScheduler(
-        actorSystem,
-        pekkoScheduler,
-        appConfig,
-        nrsService,
-        cancellable
-      )
-
-      val stopHookCaptor =
-        ArgumentCaptor.forClass(classOf[Function0[Future[Unit]]])
-
-      new NrsRetryScheduler(
-        actorSystem = actorSystem,
-        applicationLifecycle = lifecycle,
-        appConfig = appConfig,
-        nrsService = nrsService
-      )
-
-      verify(lifecycle).addStopHook(stopHookCaptor.capture())
-
-      await(stopHookCaptor.getValue.apply()) shouldBe ()
-
-      verify(cancellable).cancel()
-
-    "recover a failed retry-processing run" in:
-      val (
-        actorSystem,
-        pekkoScheduler,
-        lifecycle,
-        appConfig,
-        nrsService,
-        cancellable
-      ) = createSchedulerMocks()
-
-      configureEnabledScheduler(
-        actorSystem,
-        pekkoScheduler,
-        appConfig,
-        nrsService,
-        cancellable
-      )
-
-      when(nrsService.processDueWorkItems())
-        .thenReturn(
-          Future.failed(
-            new RuntimeException("Mongo unavailable")
-          )
-        )
-
-      new NrsRetryScheduler(
-        actorSystem = actorSystem,
-        applicationLifecycle = lifecycle,
-        appConfig = appConfig,
-        nrsService = nrsService
-      )
-
-      val runnableCaptor =
-        ArgumentCaptor.forClass(classOf[Runnable])
-
-      verify(pekkoScheduler).scheduleAtFixedRate(
-        eqTo(initialDelay),
-        eqTo(interval)
-      )(runnableCaptor.capture())(any[ExecutionContext])
-
-      runnableCaptor.getValue.run()
-
-      verify(nrsService).processDueWorkItems()
+        verify(nrsService, Mockito.after(watchFor).never()).processDueWorkItems()
