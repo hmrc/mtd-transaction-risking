@@ -17,254 +17,103 @@
 package uk.gov.hmrc.mtdtransactionrisking.v1.scheduling
 
 import com.typesafe.config.ConfigFactory
-import org.apache.pekko.actor.{ActorSystem, Cancellable, Scheduler}
-import org.mockito.ArgumentCaptor
-import org.mockito.ArgumentMatchers.{any, eq as eqTo}
-import org.mockito.Mockito.{verify, verifyNoInteractions, when}
+import org.apache.pekko.actor.ActorSystem
+import org.mockito.Mockito
+import org.mockito.Mockito.{clearInvocations, verify, when}
+import org.scalatest.BeforeAndAfterEach
 import org.scalatestplus.mockito.MockitoSugar
 import play.api.Configuration
-import play.api.inject.ApplicationLifecycle
+import play.api.inject.DefaultApplicationLifecycle
 import uk.gov.hmrc.mtdtransactionrisking.config.AppConfig
 import uk.gov.hmrc.mtdtransactionrisking.support.UnitSpec
 import uk.gov.hmrc.mtdtransactionrisking.v1.services.InteractionService
 
-import scala.concurrent.ExecutionContext
-import scala.concurrent.ExecutionContext.Implicits.global
-import scala.concurrent.Future
+import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
 import scala.concurrent.duration.*
+import scala.concurrent.{Future, Promise}
 
-class RsdRetrySchedulerSpec extends UnitSpec, MockitoSugar:
+class RsdRetrySchedulerSpec extends UnitSpec, MockitoSugar, BeforeAndAfterEach:
 
-  private val initialDelay =
-    1.minute
+  private val initialDelay = 10.millis
+  private val interval     = 20.millis
 
-  private val interval =
-    30.seconds
+  private val waitFor  = 2000
+  private val watchFor = 300
 
-  private def featureSwitch(
-      enabled: Boolean
-  ): Option[Configuration] =
-    Some(
-      Configuration(
-        ConfigFactory.parseString(
-          s"rsd-retry.enabled = $enabled"
-        )
-      )
-    )
+  private val actorSystems = new ConcurrentLinkedQueue[ActorSystem]()
 
-  private def createSchedulerMocks() =
-    (
-      mock[ActorSystem],
-      mock[Scheduler],
-      mock[ApplicationLifecycle],
-      mock[AppConfig],
-      mock[InteractionService],
-      mock[Cancellable]
-    )
+  override def afterEach(): Unit =
+    try
+      Iterator
+        .continually(actorSystems.poll())
+        .takeWhile(_ != null)
+        .foreach(actorSystem => await(actorSystem.terminate()))
+    finally super.afterEach()
 
-  private def configureEnabledScheduler(
-      actorSystem: ActorSystem,
-      pekkoScheduler: Scheduler,
-      appConfig: AppConfig,
-      interactionService: InteractionService,
-      cancellable: Cancellable
-  ): Unit =
-    when(appConfig.featureSwitch)
-      .thenReturn(featureSwitch(enabled = true))
+  private def featureSwitch(enabled: Boolean): Option[Configuration] =
+    Some(Configuration(ConfigFactory.parseString(s"rsd-retry.enabled = $enabled")))
 
-    when(appConfig.rsdRetryInitialDelay)
-      .thenReturn(initialDelay)
+  private class Setup(enabled: Boolean = true):
+    val actorSystem: ActorSystem = ActorSystem(s"rsd-retry-scheduler-spec-${UUID.randomUUID()}")
+    actorSystems.add(actorSystem)
 
-    when(appConfig.rsdRetryInterval)
-      .thenReturn(interval)
+    val lifecycle: DefaultApplicationLifecycle = new DefaultApplicationLifecycle()
+    val appConfig: AppConfig                   = mock[AppConfig]
+    val interactionService: InteractionService = mock[InteractionService]
 
-    when(actorSystem.scheduler)
-      .thenReturn(pekkoScheduler)
+    when(appConfig.featureSwitch).thenReturn(featureSwitch(enabled))
+    when(appConfig.rsdRetryInitialDelay).thenReturn(initialDelay)
+    when(appConfig.rsdRetryInterval).thenReturn(interval)
+    when(interactionService.processDueWorkItems()).thenReturn(Future.unit)
 
-    when(
-      pekkoScheduler.scheduleAtFixedRate(
-        eqTo(initialDelay),
-        eqTo(interval)
-      )(any[Runnable])(any[ExecutionContext])
-    ).thenReturn(cancellable)
+    def startScheduler(): Unit =
+      new RsdRetryScheduler(actorSystem, lifecycle, appConfig, interactionService)
 
-    when(interactionService.processDueWorkItems())
-      .thenReturn(Future.successful(()))
+  "RsdRetryScheduler" when:
 
-  "RsdRetryScheduler" should:
+    "retry is enabled" should:
 
-    "schedule processing with the configured initial delay and interval when enabled" in:
-      val (
-        actorSystem,
-        pekkoScheduler,
-        lifecycle,
-        appConfig,
-        interactionService,
-        cancellable
-      ) = createSchedulerMocks()
+      "run the retry worker repeatedly" in new Setup():
+        startScheduler()
 
-      configureEnabledScheduler(
-        actorSystem,
-        pekkoScheduler,
-        appConfig,
-        interactionService,
-        cancellable
-      )
+        verify(interactionService, Mockito.timeout(waitFor).atLeast(2)).processDueWorkItems()
 
-      new RsdRetryScheduler(
-        actorSystem = actorSystem,
-        applicationLifecycle = lifecycle,
-        appConfig = appConfig,
-        interactionService = interactionService
-      )
+      "keep running after a run fails" in new Setup():
+        when(interactionService.processDueWorkItems()).thenReturn(Future.failed(new RuntimeException("Mongo unavailable")))
 
-      verify(pekkoScheduler).scheduleAtFixedRate(
-        eqTo(initialDelay),
-        eqTo(interval)
-      )(any[Runnable])(any[ExecutionContext])
+        startScheduler()
 
-    "not schedule processing when rsd-retry is disabled" in:
-      val (
-        actorSystem,
-        pekkoScheduler,
-        lifecycle,
-        appConfig,
-        interactionService,
-        _
-      ) = createSchedulerMocks()
+        verify(interactionService, Mockito.timeout(waitFor).atLeast(2)).processDueWorkItems()
 
-      when(appConfig.featureSwitch)
-        .thenReturn(featureSwitch(enabled = false))
+      "keep running when the run throws before returning a Future" in new Setup():
+        when(interactionService.processDueWorkItems()).thenThrow(new RuntimeException("bad config"))
 
-      when(actorSystem.scheduler)
-        .thenReturn(pekkoScheduler)
+        startScheduler()
 
-      new RsdRetryScheduler(
-        actorSystem = actorSystem,
-        applicationLifecycle = lifecycle,
-        appConfig = appConfig,
-        interactionService = interactionService
-      )
+        verify(interactionService, Mockito.timeout(waitFor).atLeast(2)).processDueWorkItems()
 
-      verifyNoInteractions(pekkoScheduler)
+      "not start another run while the previous run is still in progress" in new Setup():
+        // A run that never finishes
+        when(interactionService.processDueWorkItems()).thenReturn(Promise[Unit]().future)
 
-    "invoke processDueWorkItems when the scheduled task runs" in:
-      val (
-        actorSystem,
-        pekkoScheduler,
-        lifecycle,
-        appConfig,
-        interactionService,
-        cancellable
-      ) = createSchedulerMocks()
+        startScheduler()
 
-      configureEnabledScheduler(
-        actorSystem,
-        pekkoScheduler,
-        appConfig,
-        interactionService,
-        cancellable
-      )
+        verify(interactionService, Mockito.timeout(waitFor)).processDueWorkItems()
+        verify(interactionService, Mockito.after(watchFor).times(1)).processDueWorkItems()
 
-      new RsdRetryScheduler(
-        actorSystem = actorSystem,
-        applicationLifecycle = lifecycle,
-        appConfig = appConfig,
-        interactionService = interactionService
-      )
+      "stop running when the application stops" in new Setup():
+        startScheduler()
+        verify(interactionService, Mockito.timeout(waitFor)).processDueWorkItems()
 
-      val runnableCaptor =
-        ArgumentCaptor.forClass(classOf[Runnable])
+        await(lifecycle.stop())
+        clearInvocations(interactionService)
 
-      verify(pekkoScheduler).scheduleAtFixedRate(
-        eqTo(initialDelay),
-        eqTo(interval)
-      )(runnableCaptor.capture())(any[ExecutionContext])
+        verify(interactionService, Mockito.after(watchFor).never()).processDueWorkItems()
 
-      runnableCaptor.getValue.run()
+    "retry is disabled" should:
 
-      verify(interactionService).processDueWorkItems()
+      "not run the retry worker" in new Setup(enabled = false):
+        startScheduler()
 
-    "cancel the scheduled task when the application stops" in:
-      val (
-        actorSystem,
-        pekkoScheduler,
-        lifecycle,
-        appConfig,
-        interactionService,
-        cancellable
-      ) = createSchedulerMocks()
-
-      configureEnabledScheduler(
-        actorSystem,
-        pekkoScheduler,
-        appConfig,
-        interactionService,
-        cancellable
-      )
-
-      val stopHookCaptor =
-        ArgumentCaptor.forClass(
-          classOf[Function0[Future[Unit]]]
-        )
-
-      new RsdRetryScheduler(
-        actorSystem = actorSystem,
-        applicationLifecycle = lifecycle,
-        appConfig = appConfig,
-        interactionService = interactionService
-      )
-
-      verify(lifecycle).addStopHook(
-        stopHookCaptor.capture()
-      )
-
-      await(
-        stopHookCaptor.getValue.apply()
-      ) shouldBe ()
-
-      verify(cancellable).cancel()
-
-    "recover a failed retry processing run so later ticks may continue" in:
-      val (
-        actorSystem,
-        pekkoScheduler,
-        lifecycle,
-        appConfig,
-        interactionService,
-        cancellable
-      ) = createSchedulerMocks()
-
-      configureEnabledScheduler(
-        actorSystem,
-        pekkoScheduler,
-        appConfig,
-        interactionService,
-        cancellable
-      )
-
-      when(interactionService.processDueWorkItems())
-        .thenReturn(
-          Future.failed(
-            new RuntimeException("Mongo unavailable")
-          )
-        )
-
-      new RsdRetryScheduler(
-        actorSystem = actorSystem,
-        applicationLifecycle = lifecycle,
-        appConfig = appConfig,
-        interactionService = interactionService
-      )
-
-      val runnableCaptor =
-        ArgumentCaptor.forClass(classOf[Runnable])
-
-      verify(pekkoScheduler).scheduleAtFixedRate(
-        eqTo(initialDelay),
-        eqTo(interval)
-      )(runnableCaptor.capture())(any[ExecutionContext])
-
-      runnableCaptor.getValue.run()
-
-      verify(interactionService).processDueWorkItems()
+        verify(interactionService, Mockito.after(watchFor).never()).processDueWorkItems()

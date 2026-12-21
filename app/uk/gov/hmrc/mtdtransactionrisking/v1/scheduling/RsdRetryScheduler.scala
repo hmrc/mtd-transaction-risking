@@ -16,7 +16,8 @@
 
 package uk.gov.hmrc.mtdtransactionrisking.v1.scheduling
 
-import org.apache.pekko.actor.{ActorSystem, Cancellable}
+import org.apache.pekko.actor.{Actor, ActorRef, ActorSystem, Props, Status}
+import org.apache.pekko.pattern.pipe
 import play.api.inject.ApplicationLifecycle
 import uk.gov.hmrc.mtdtransactionrisking.config.{AppConfig, FeatureSwitch, RsdRetryFeature}
 import uk.gov.hmrc.mtdtransactionrisking.utils.Logging
@@ -29,45 +30,65 @@ import scala.util.control.NonFatal
 @Singleton
 class RsdRetryScheduler @Inject() (
     actorSystem: ActorSystem,
-    applicationLifecycle: ApplicationLifecycle,
+    lifecycle: ApplicationLifecycle,
     appConfig: AppConfig,
     interactionService: InteractionService
-)(using ec: ExecutionContext)
-    extends Logging:
+) extends Logging:
 
-  private val retryEnabled =
-    FeatureSwitch(appConfig.featureSwitch).isEnabled(
-      RsdRetryFeature
-    )
+  private val enabled = FeatureSwitch(appConfig.featureSwitch).isEnabled(RsdRetryFeature)
 
-  private val scheduledTask: Option[Cancellable] =
-    if retryEnabled then
-      logger.info(
-        s"[RsdRetryScheduler] enabled; initial delay=" +
-          s"${appConfig.rsdRetryInitialDelay}; interval=" +
-          s"${appConfig.rsdRetryInterval}"
-      )
+  private given ExecutionContext = actorSystem.dispatcher
 
-      Some(
-        actorSystem.scheduler.scheduleAtFixedRate(
-          initialDelay = appConfig.rsdRetryInitialDelay,
-          interval = appConfig.rsdRetryInterval
-        ) { () =>
-          interactionService.processDueWorkItems().recover { case NonFatal(error) =>
-            logger.error(
-              "[RsdRetryScheduler] unexpected RSD retry worker failure",
-              error
-            )
-            ()
-          }
-          ()
+  if !enabled then logger.info("[RsdRetryScheduler] disabled")
+  else
+    val initialDelay = appConfig.rsdRetryInitialDelay
+    val interval = appConfig.rsdRetryInterval
+
+    val worker: ActorRef = actorSystem.actorOf(Props(new RsdRetryWorker(interactionService)), "rsd-retry-worker")
+
+    val schedule = actorSystem.scheduler.scheduleWithFixedDelay(initialDelay, interval, worker, RsdRetryWorker.RunRetries)
+
+    logger.info(s"[RsdRetryScheduler] enabled with initial delay=$initialDelay and interval=$interval")
+
+    lifecycle.addStopHook { () =>
+      schedule.cancel()
+      actorSystem.stop(worker)
+      Future.unit
+    }
+
+object RsdRetryWorker:
+  case object RunRetries
+  private case object RunFinished
+
+class RsdRetryWorker(interactionService: InteractionService) extends Actor with Logging:
+  import RsdRetryWorker.*
+
+  def receive: Receive = idle
+
+  private given ExecutionContext = context.dispatcher
+
+  private def idle: Receive =
+    case RunRetries =>
+      context.become(running)
+
+      // Future.delegate turns an exception thrown before the Future exists into a failed Future
+      Future
+        .delegate(interactionService.processDueWorkItems())
+        .recover { case NonFatal(error) =>
+          logger.error("[RsdRetryWorker] RSD retry run failed", error)
         }
-      )
-    else
-      logger.info("[RsdRetryScheduler] disabled")
-      None
+        .map(_ => RunFinished)
+        .pipeTo(self)
 
-  applicationLifecycle.addStopHook { () =>
-    scheduledTask.foreach(_.cancel())
-    Future.unit
-  }
+  // A run is in progress
+  private def running: Receive =
+    case RunRetries =>
+      logger.info("[RsdRetryWorker] previous run still in progress - skipping this tick")
+
+    case RunFinished =>
+      context.become(idle)
+
+    // A fatal error from the run
+    case Status.Failure(error) =>
+      logger.error("[RsdRetryWorker] RSD retry run ended unexpectedly", error)
+      context.become(idle)

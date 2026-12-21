@@ -22,14 +22,12 @@ import uk.gov.hmrc.mongo.workitem.{ProcessingStatus, WorkItemRepository}
 import uk.gov.hmrc.mtdtransactionrisking.config.AppConfig
 import uk.gov.hmrc.mtdtransactionrisking.utils.Logging
 import uk.gov.hmrc.mtdtransactionrisking.v1.repositories.{NrsSubmissionWorkItemStore, RsdInteractionWorkItemStore}
-import uk.gov.hmrc.mtdtransactionrisking.v1.scheduling.ReplayFailedWorkItems.prefix
 
 import javax.inject.{Inject, Provider, Singleton}
 import scala.concurrent.{ExecutionContext, Future}
 import scala.util.control.NonFatal
 
-// Mixed into the NRS and RSD work item repositories.
-// Puts a permanently failed item back in the queue, due now, with its failure count reset,
+// Puts a permanently failed item back in the queue with its failure count reset
 trait PermanentlyFailedRequeue[T]:
   self: WorkItemRepository[T] =>
 
@@ -57,8 +55,7 @@ trait PermanentlyFailedRequeue[T]:
 
 object ReplayFailedWorkItems:
   private val prefix = "[ReplayFailedWorkItems]"
-  
-// Runs once when the service starts. Requeues the ids in nrs-retry.requeue-on-startup.ids and rsd-retry.requeue-on-startup.ids
+
 @Singleton
 class ReplayFailedWorkItems @Inject() (
     appConfig: AppConfig,
@@ -67,9 +64,10 @@ class ReplayFailedWorkItems @Inject() (
 )(using ec: ExecutionContext)
     extends Logging:
 
-  // Kept so tests can wait for the requeues to finish
+  import ReplayFailedWorkItems.prefix
+
   val completed: Future[Unit] =
-    Future.sequence(Seq(requeueNrs(), requeueRsd())).map(_ => ())
+    Future.sequence(Seq(safely("NRS")(requeueNrs()), safely("RSD")(requeueRsd()))).map(_ => ())
 
   def requeueNrs(): Future[Unit] =
     requeueAll("NRS", appConfig.nrsRequeueIds, id => nrsStore.get().requeuePermanentlyFailed(id))
@@ -89,11 +87,19 @@ class ReplayFailedWorkItems @Inject() (
       Future.unit
     else
       val id = new ObjectId(rawId)
-      requeue(id)
+      Future
+        .delegate(requeue(id))
         .map {
           case true  => logger.warn(s"$prefix requeued $name work item $id")
-          case false => logger.warn(s"$prefix $name work item $id not requeued it is not found or not permanently failed")
+          case false => logger.warn(s"$prefix $name work item $id not requeued: not found, or not permanently failed")
         }
         .recover { case NonFatal(error) =>
           logger.error(s"$prefix failed to requeue $name work item $id", error)
         }
+
+  private def safely(name: String)(replay: => Future[Unit]): Future[Unit] =
+    Future
+      .delegate(replay)
+      .recover { case NonFatal(error) =>
+        logger.error(s"$prefix $name replay failed check the $name requeue-on-startup.ids config", error)
+      }
