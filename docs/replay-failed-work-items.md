@@ -1,6 +1,6 @@
 # Replaying permanently failed NRS and RSD work items
 
-When an NRS submission or RSD interaction can't be delivered, it is saved as a work item in Mongo and retried on a schedule. If every retry fails or the downstream service rejects it with a non-retryable response (for example a 422) the work item is marked permanently failed. It then stays in Mongo for 28 days and is never retried automatically.
+When an NRS submission or RSD interaction can't be delivered it is saved as a work item in Mongo and retried on a schedule. If every retry fails, or the downstream service rejects it with a non-retryable response (for example a 422) the work item is marked permanently failed. It then stays in Mongo for 28 days for it to be investigated.
 
 This runbook explains how to send permanently failed work items again once the cause has been fixed.
 
@@ -8,10 +8,10 @@ This runbook explains how to send permanently failed work items again once the c
 
 - The work item IDs to replay are listed in config with one list for NRS and one for RSD.
 - When the service starts `ReplayFailedWorkItems` reads both lists and puts each listed item back in the queue.
-- A replayed item is due straight away and its failure count is reset to 0 so it gets the full retry schedule again:
+- A replayed item is due straight away and its failure count is reset to 0 so it gets the full retry schedule again. See [the retry schedules](retry-mechanism.md#retry-schedule).
 - Only items that are permanently failed are changed. An item that is queued, being retried, already delivered or deleted is left alone so listing the same ID twice or running on several instances is safe.
 - The payload stays encrypted throughout. Nothing is decrypted or logged.
-- Replay never stops the service from starting. Problems with an ID are logged and the rest carry on.
+- Replay never stops the service from starting. A bad ID, a badly formed or a Mongo error is logged and the rest of the replay carries on.
 
 ## When to use it
 
@@ -53,7 +53,7 @@ nrs-retry.requeue-on-startup.ids.1: '665f1c2e9b1e8a3d4c5b6a80'
 rsd-retry.requeue-on-startup.ids.0: '665f1c2e9b1e8a3d4c5b6a81'
 ```
 
-Put NRS IDs only in the NRS list and RSD IDs only in the RSD list. An ID in the wrong list is logged as "not requeued".
+- Put NRS IDs only in the NRS list and RSD IDs only in the RSD list. An ID in the wrong list is logged as "not requeued".
 
 ### 4. Deploy
 
@@ -67,9 +67,12 @@ In Kibana, search for `[ReplayFailedWorkItems]`. You should see:
 |---|---|---|
 | WARN | `requeueing 2 NRS work item(s)` | The replay started, with this many IDs |
 | WARN | `requeued NRS work item <id>` | The item is back in the queue |
-| WARN | `NRS work item <id> not requeued` | Not found, or not permanently failed. See [Troubleshooting](#troubleshooting) |
-| ERROR | `'<value>' is not a valid NRS work item id` | The ID isn't a valid Mongo ObjectId. Fix the typo |
-| ERROR | `failed to requeue NRS work item <id>` | Mongo returned an error. Check Mongo, then restart the service to try again |
+| WARN | `NRS work item <id> not requeued: not found, or not permanently failed` | See [Troubleshooting](#troubleshooting) |
+| ERROR | `'<value>' is not a valid NRS work item id - skipped` | The ID isn't a valid Mongo ObjectId. Fix the typo |
+| ERROR | `failed to requeue NRS work item <id>` | Mongo or the store returned an error. Check Mongo, then restart the service to try again |
+| ERROR | `NRS replay failed; check the NRS requeue-on-startup.ids config` | The ID list couldn't be read, so none of that list was replayed. Check the keys are numbered |
+
+RSD lines are the same with `RSD` in place of `NRS`.
 
 With several instances, one of them logs "requeued" and the others log "not requeued" for the same ID. That is expected.
 
@@ -101,7 +104,8 @@ Do this as soon as the replay has run. If the IDs stay in config and an item fai
 
 The value isn't a 24-character hex ObjectId. Check for spaces, quotes or a truncated copy and paste.
 
-Nothing logged
+"Nothing logged"
+
 - Check the IDs are in the right environment's app-config and that the deploy picked them up.
 - Check the keys are spelt exactly `nrs-retry.requeue-on-startup.ids.<n>` or `rsd-retry.requeue-on-startup.ids.<n>`.
 

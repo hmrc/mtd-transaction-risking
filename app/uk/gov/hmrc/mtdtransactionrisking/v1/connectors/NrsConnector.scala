@@ -22,7 +22,7 @@ import play.api.libs.json.{JsObject, JsValue, Json}
 import play.api.libs.ws.writeableOf_JsValue
 import uk.gov.hmrc.http.HttpReads.Implicits.*
 import uk.gov.hmrc.http.client.HttpClientV2
-import uk.gov.hmrc.http.{HeaderCarrier, HttpResponse, StringContextOps}
+import uk.gov.hmrc.http.{BadGatewayException, GatewayTimeoutException, HeaderCarrier, HttpResponse, StringContextOps}
 import uk.gov.hmrc.mtdtransactionrisking.config.AppConfig
 import uk.gov.hmrc.mtdtransactionrisking.utils.IdGenerator.CorrelationId
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.request.SubmissionResult
@@ -76,7 +76,7 @@ class NrsConnector @Inject() (
 
             SubmissionResult.Success
 
-          case status if status == TOO_MANY_REQUESTS || status == NrsConnector.CLIENT_CLOSED_REQUEST || status >= INTERNAL_SERVER_ERROR =>
+          case status if status == TOO_MANY_REQUESTS || status >= INTERNAL_SERVER_ERROR =>
             logger.warn(s"$prefix NRS submission received retryable status $status for $event")
             SubmissionResult.RetryableFailure
 
@@ -96,19 +96,18 @@ class NrsConnector @Inject() (
 
 object NrsConnector:
 
-  private[connectors] val CLIENT_CLOSED_REQUEST = 499
-
   private[connectors] def isRetryableTransportFailure(error: Throwable): Boolean =
 
     @tailrec
     def hasRetryableCause(current: Throwable): Boolean =
       current match
-        case _: IOException      => true
+        case _: (GatewayTimeoutException | BadGatewayException) => true
+        case _: IOException => true
         case _: TimeoutException => true
         case other =>
           Option(other.getCause) match
             case Some(cause) if cause ne other => hasRetryableCause(cause)
-            case _                             => false
+            case _ => false
 
     hasRetryableCause(error)
 

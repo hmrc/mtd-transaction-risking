@@ -18,16 +18,17 @@ package uk.gov.hmrc.mtdtransactionrisking.v1.connectors
 
 import com.github.tomakehurst.wiremock.client.WireMock.*
 import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
+import play.api.Logger
 import play.api.libs.json.Json
 import uk.gov.hmrc.http.client.HttpClientV2
 import uk.gov.hmrc.mtdtransactionrisking.support.{ConnectorSpec, MockAppConfig}
 import uk.gov.hmrc.mtdtransactionrisking.utils.IdGenerator.CorrelationId
-import uk.gov.hmrc.mtdtransactionrisking.v1.models.request.nrs.{Metadata, NrsSubmission, SearchKeys}
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.request.SubmissionResult
+import uk.gov.hmrc.mtdtransactionrisking.v1.models.request.nrs.{Metadata, NrsSubmission, SearchKeys}
+import uk.gov.hmrc.play.bootstrap.tools.LogCapturing
+
 import java.io.IOException
 import java.util.concurrent.TimeoutException
-import play.api.Logger
-import uk.gov.hmrc.play.bootstrap.tools.LogCapturing
 
 class NrsConnectorSpec extends ConnectorSpec with MockAppConfig with LogCapturing with BeforeAndAfterAll with BeforeAndAfterEach:
 
@@ -76,7 +77,8 @@ class NrsConnectorSpec extends ConnectorSpec with MockAppConfig with LogCapturin
     wireMockServer.resetAll()
 
   private trait Test:
-    def logPayloads: Boolean = false
+    val httpClient: HttpClientV2 =
+      app.injector.instanceOf[HttpClientV2]
 
     MockedAppConfig.nrsSubmissionUrl
       .returns(s"http://localhost:${wireMockServer.port()}$path")
@@ -89,15 +91,13 @@ class NrsConnectorSpec extends ConnectorSpec with MockAppConfig with LogCapturin
     MockedAppConfig.nrsLogPayloads
       .returns(logPayloads)
       .anyNumberOfTimes()
-
-    val httpClient: HttpClientV2 =
-      app.injector.instanceOf[HttpClientV2]
-
     val connector =
       new NrsConnector(
         httpClient = httpClient,
         appConfig = mockAppConfig
       )
+
+    def logPayloads: Boolean = false
 
     def stubAccepted(): Unit =
       wireMockServer.stubFor(
@@ -211,15 +211,11 @@ class NrsConnectorSpec extends ConnectorSpec with MockAppConfig with LogCapturin
         connector.submit(submission, correlationId)
       ) shouldBe SubmissionResult.RetryableFailure
 
-    "classify HTTP 499 as retryable" in new Test:
+    "return RetryableFailure when the request times out" in new Test:
       wireMockServer.stubFor(
         post(urlPathEqualTo(path))
-          .willReturn(
-            aResponse()
-              .withStatus(499)
-          )
+          .willReturn(aResponse().withStatus(ACCEPTED).withFixedDelay(2000))
       )
-
       await(
         connector.submit(submission, correlationId)
       ) shouldBe SubmissionResult.RetryableFailure
@@ -334,9 +330,9 @@ class NrsConnectorSpec extends ConnectorSpec with MockAppConfig with LogCapturin
           new IllegalStateException("invalid request")
         ) shouldBe false
 
-    "NrsConnector evidence masking" should :
+    "NrsConnector evidence masking" should:
 
-      "keep the whole submission except the bearer token" in :
+      "keep the whole submission except the bearer token" in:
         val logged = NrsConnector.withMaskedToken(submission)
 
         (logged \ "payload").as[String] shouldBe submission.payload
@@ -345,5 +341,3 @@ class NrsConnectorSpec extends ConnectorSpec with MockAppConfig with LogCapturin
         (logged \ "metadata" \ "identityData" \ "internalId").as[String] shouldBe "internal-id"
         (logged \ "metadata" \ "userAuthToken").as[String] shouldBe "<masked>"
         Json.stringify(logged) should not include "vendor-token"
-
-
