@@ -19,7 +19,9 @@ package uk.gov.hmrc.mtdtransactionrisking.support
 import com.github.tomakehurst.wiremock.WireMockServer
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration
 import org.scalatestplus.play.guice.GuiceOneAppPerSuite
+import play.api.Application
 import play.api.http.{HeaderNames, MimeTypes, Status}
+import play.api.inject.guice.GuiceApplicationBuilder
 import uk.gov.hmrc.http.HeaderCarrier
 import uk.gov.hmrc.mtdtransactionrisking.utils.IdGenerator.CorrelationId
 
@@ -35,3 +37,8 @@ trait ConnectorSpec extends UnitSpec, GuiceOneAppPerSuite, Status, MimeTypes, He
 
   implicit val wireMockServer: WireMockServer =
     new WireMockServer(WireMockConfiguration.wireMockConfig().dynamicPort())
+
+  override def fakeApplication(): Application =
+    GuiceApplicationBuilder()
+      .configure("play.ws.timeout.request" -> "1 second")
+      .build()

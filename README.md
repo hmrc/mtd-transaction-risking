@@ -9,25 +9,6 @@ submit VAT returns via third-party accounting software (such as Sage, QuickBooks
 software vendors are required to integrate VAT Assist into their products so that users receive
 relevant feedback before submission.
 
-## Keywords
-
-- **TxR**: MTD Transaction Risking, the internal name for this service
-- **VAT Assist**: the public-facing name for the service as seen by vendors and end users
-- **VRN**: VAT Registration Number, a nine-digit identifier for a VAT-registered business
-- **periodKey**: a four-character alphanumeric string identifying the VAT return period,
-  obtained from the VAT obligations endpoint on the VAT (MTD) API after a generate report request is validated
-- **RDS**: the SAS risking decision service that generates the feedback report and records
-  acknowledgements
-- **RSD**: the interactions datastore where each report and acknowledgement is recorded for
-  case workers
-- **NRS**: the Non-Repudiation Service where events are submitted via the NRS orchestrator
-- **Feedback stub**: the VAT Assist stub that returns `reportId`, `correlationId`,
-  and English and Welsh feedback messages when External Test stubs are enabled
-- **Gov-Test-Scenario**: an HTTP request header used in external test environments to select
-  which stubbed scenario mtd-transaction-risking-stub returns forwarded by this service via
-  `environmentHeaders` configuration
-- **Work item**: a failed RSD or NRS call saved in MongoDB so it can be retried
-
 ## How it works
 
 ### Feedback (`POST /feedback/:vrn`)
@@ -61,7 +42,7 @@ stored as an encrypted work item in MongoDB and retried.
 | RSD | 10, starting at 5 minutes and doubling | about 3 days 13 hours |
 | NRS | 10, starting at 10 minutes and doubling, with jitter | about 7 days 2 hours |
 
-Items that fail every retry, or get a non-retryable response, are marked permanently failed and
+Items that fail every retry or get a non-retryable response, are marked permanently failed and
 kept for 28 days. Once the cause is fixed they can be replayed by listing their IDs in config.
 Retries are controlled by the `rsd-retry` and `nrs-retry` feature switches and configuration blocks.
 
@@ -74,9 +55,6 @@ This is a Scala 3 Play Framework microservice, following standard HMRC microserv
 It runs on port **9858** by default.
 
 ### Running the app
-
-To call the service locally get a bearer token from auth-login-stub 
-for a user with the `HMRC-MTD-VAT` enrolment, and send it in the `Authorization` header.
 
 MongoDB must be running locally (used for RSD and NRS retry work items).
 
@@ -92,8 +70,11 @@ Verify it is running:
 curl http://localhost:9858/ping/ping
 ```
 
-Downstream services default to `localhost:9859` which is where
+Downstream services default to `localhost:9859`, which is where
 [mtd-transaction-risking-stub](https://github.com/hmrc/mtd-transaction-risking-stub) runs.
+
+Auth is always enforced. To call the service locally get a bearer token from auth-login-stub
+for a user with the `HMRC-MTD-VAT` enrolment and send it in the `Authorization` header.
 
 ### Feature switches
 
@@ -103,9 +84,9 @@ Feature switches are configured in `application.conf` under the `feature-switch`
 |---|---|---|
 | `version-1.enabled` | `true` | Enables v1 routing via the `Accept` header |
 | `external-test-stubs.enabled` | `false` | Routes both feedback and acknowledgement to the External Test stubs instead of the normal downstream flow |
-| `rsd-retry.enabled` | `false` | Stores failed RSD calls and runs the scheduler that retries them |
+| `rsd-retry.enabled` | `false` | Stores failed RSD calls and runs the worker that retries them |
 | `nrs-submission.enabled` | `false` | Submits NRS notable events for feedback and acknowledgements |
-| `nrs-retry.enabled` | `false` | Runs the scheduler that retries failed NRS submissions |
+| `nrs-retry.enabled` | `false` | Runs the worker that retries failed NRS submissions |
 
 External Test must set `feature-switch.external-test-stubs.enabled = true` in its app-config
 and configure both `microservice.services.feedback-stub` and `microservice.services.acknowledge-stub` and
@@ -117,10 +98,11 @@ Stored work items are encrypted so the service fails at startup if a key is miss
 - when either NRS switch is enabled `nrs-retry.crypto.key` must be configured and when
   `nrs-submission` is enable `microservice.services.nrs-orchestrator.api-key` must be too
 
-Each environment  set these switches explicitly in the conf files 
+Each environment set these switches explicitly in the conf files 
 
 ### Endpoints
 
+#### Common headers
 
 | Header | Value |
 |---|---|
@@ -263,8 +245,8 @@ The coverage report is written to
 
 ## Runbooks
 
-- [NRS and RSD retry mechanism](docs/retry-mechanism.md): how failed calls are stored and
-  retried, the retry schedules, configuration and how to check the queues
+- [NRS and RSD retry mechanism](docs/retry-mechanism.md): which failures are retried, the retry
+  schedules, how the retry workers run, configuration and how to check the queues
 - [Replaying permanently failed work items](docs/replay-failed-work-items.md): how to send
   permanently failed RSD or NRS work items again once the cause is fixed
 

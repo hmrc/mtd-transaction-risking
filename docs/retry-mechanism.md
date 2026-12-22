@@ -26,13 +26,25 @@ The original call is not counted as a retry. `failureCount` counts failed retrie
 
 ## Which failures are retried
 
-| Result                                   | What happens |
-|------------------------------------------|---|
-| Success (RSD 2xx, NRS 202)               | Delivered, nothing stored or work item deleted |
-| 429, 499, 5xx, timeout, connection error | Retryable: scheduled again |
-| Any other 4xx e.g. 400 or 422            | Not retryable: permanently failed straight away |
+### NRS (`NrsConnector`)
 
-Check this table against `RsdConnector` and `NrsConnector` if the response handling changes.
+| Result | What happens                                            |
+|---|---------------------------------------------------------|
+| 202 | Delivered so nothing stored or the work item is deleted |
+| 429, 5xx | Retryable so it is scheduled again                      |
+| Timeout or connection failure | Retryable so it is scheduled again                      |
+| Any other 4xx, for example 400 or 422 | Not retryable so permanently failed straight away [replay](replay-failed-work-items.md) the items      |
+
+### RSD (`InteractionConnector`)
+
+| Result | What happens                                                                                                           |
+|---|------------------------------------------------------------------------------------------------------------------------|
+| 204 | Delivered so nothing stored or the work item is deleted                                                                |
+| 404, 408, 429, 5xx | Retryable so it is scheduled again. 404 is retried because it can mean RSD or its HIP route is temporarily unavailable |
+| Timeout or connection failure | Retryable so it is scheduled again                                                                                     |
+| SSL/TLS failure | Not retryable so permanently failed straight away. [replay](replay-failed-work-items.md) the items                     |
+| Any other 4xx, for example 400 or 422 | Not retryable so permanently failed straight away  [replay](replay-failed-work-items.md) the items                                                                    |
+
 
 ## Retry schedule
 
@@ -72,7 +84,6 @@ First wait 5 minutes, doubling each time, no jitter.
 | 9 | 21 h 20 min | 1 d 18 h 35 min |
 | 10 | 1 d 18 h 40 min | **3 d 13 h 15 min** |
 
-
 ## Encryption
 
 Work items hold PII and for NRS, the user's auth token so the payload is encrypted in Mongo with the key in `rsd-retry.crypto.key` or `nrs-retry.crypto.key`.
@@ -87,7 +98,8 @@ Work items hold PII and for NRS, the user's auth token so the payload is encrypt
 |---|---|
 | `feature-switch.rsd-retry.enabled` | Store and retry failed RSD calls. When off failures are logged but not stored |
 | `feature-switch.nrs-submission.enabled` | Send NRS submissions at all |
-| `feature-switch.nrs-retry.enabled` | Store and retry failed NRS calls. When off,failures are logged but not stored |
+| `feature-switch.nrs-retry.enabled` | Store and retry failed NRS calls. When off, failures are logged but not stored |
+
 ## Configuration
 
 Both blocks are in `conf/application.conf` and can be overridden per environment in app-config.
@@ -95,7 +107,7 @@ Both blocks are in `conf/application.conf` and can be overridden per environment
 | Setting | RSD (`rsd-retry.`) | NRS (`nrs-retry.`) | Meaning |
 |---|---|---|---|
 | `initial-delay` | 1 minute | 1 minute | Wait after startup before the worker's first run |
-| `interval` | 30 seconds | 30 seconds | How often the worker runs |
+| `interval` | 30 seconds | 30 seconds | Wait between the end of one run and the next |
 | `batch-size` | 100 | 100 | Most items claimed per run |
 | `in-progress-retry-after` | 5 minutes | 5 minutes | When a stuck in-progress item is picked up again |
 | `max-retries` | 10 | 10 | Retries after the first call |
@@ -119,7 +131,7 @@ db.getCollection('nrs-submission-work-items').aggregate([
 ])
 ```
 
-Run the same against the RSD work item collection (see `RsdInteractionWorkItemRepository`).
+Run the same against the RSD work item collection (see `RsdInteractionWorkItemRepository` for its name).
 
 - **Empty collection:** everything has been delivered.
 - **`to-do`, `in-progress` or `failed`:** items are still retrying.
@@ -129,8 +141,9 @@ Run the same against the RSD work item collection (see `RsdInteractionWorkItemRe
 
 | Part | Where |
 |---|---|
+| Calls and response handling | `InteractionConnector` (RSD), `NrsConnector` (NRS) |
 | First call and saving failures | `InteractionService` (RSD), `NrsService` (NRS) |
 | Retry schedule | `ConfiguredRsdRetryPolicy`, `ConfiguredNrsRetryPolicy` |
 | Work item storage | `RsdInteractionWorkItemRepository`, `NrsSubmissionWorkItemRepository` |
-| Retry workers | `RsdRetryScheduler`, `NrsRetryScheduler` |
+| Retry workers | `RsdRetryScheduler` and `RsdRetryWorker`, `NrsRetryScheduler` and `NrsRetryWorker` |
 | Replay | `ReplayFailedWorkItems`, `PermanentlyFailedRequeue` |

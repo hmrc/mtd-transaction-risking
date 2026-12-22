@@ -17,7 +17,7 @@
 package uk.gov.hmrc.mtdtransactionrisking.v1.connectors
 
 import play.api.Logging
-import play.api.http.Status.{NOT_FOUND, NO_CONTENT}
+import play.api.http.Status.{INTERNAL_SERVER_ERROR, NOT_FOUND, NO_CONTENT, REQUEST_TIMEOUT, TOO_MANY_REQUESTS}
 import play.api.libs.json.JsValue
 import play.api.libs.ws.writeableOf_JsValue
 import uk.gov.hmrc.http.HttpReads.Implicits.*
@@ -64,8 +64,7 @@ class InteractionConnector @Inject() (httpClient: HttpClientV2, appConfig: AppCo
                 )
                 SubmissionResult.Success
 
-              // NOT_FOUND is retried like a server error as it can mean RSD or its HIP route is temporarily unavailable,
-              case status if status == NOT_FOUND || status >= 499 =>
+              case status if status == NOT_FOUND || status == REQUEST_TIMEOUT || status == TOO_MANY_REQUESTS || status >= INTERNAL_SERVER_ERROR =>
                 logger.warn(
                   s"${correlationId.value}::[InteractionConnector][store] retryable RSD status $status for $eventName, feedbackId $feedbackId")
                 SubmissionResult.RetryableFailure

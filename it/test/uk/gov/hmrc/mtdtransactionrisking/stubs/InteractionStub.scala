@@ -30,8 +30,8 @@ object InteractionStub:
   def badRequest(): StubMapping =
     stubFor(post(storeUrl).willReturn(aResponse().withStatus(BAD_REQUEST)))
 
-  def clientClosedRequest(): StubMapping =
-    stubFor(post(storeUrl).willReturn(aResponse().withStatus(499)))
+  def slowResponse(delayMillis: Int): StubMapping =
+    stubFor(post(storeUrl).willReturn(aResponse().withStatus(NO_CONTENT).withFixedDelay(delayMillis)))
 
   def serverError(): StubMapping =
     stubFor(post(storeUrl).willReturn(aResponse().withStatus(INTERNAL_SERVER_ERROR)))  

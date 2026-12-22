@@ -108,6 +108,9 @@ class InteractionConnectorSpec extends ConnectorSpec with BeforeAndAfterAll with
     def stubConnectionReset(): StubMapping =
       wireMockServer.stubFor(post(urlPattern).willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)))
 
+    def stubSlowResponse(delayMillis: Int): StubMapping =
+      wireMockServer.stubFor(post(urlPattern).willReturn(aResponse().withStatus(NO_CONTENT).withFixedDelay(delayMillis)))
+
   "InteractionConnector.store" should:
 
     "return Success when RSD returns NO_CONTENT" in new Test:
@@ -117,9 +120,10 @@ class InteractionConnectorSpec extends ConnectorSpec with BeforeAndAfterAll with
 
     Seq(
       NOT_FOUND,
-      499,
       INTERNAL_SERVER_ERROR,
+      TOO_MANY_REQUESTS,
       BAD_GATEWAY,
+      REQUEST_TIMEOUT,
       SERVICE_UNAVAILABLE,
       GATEWAY_TIMEOUT,
       NETWORK_AUTHENTICATION_REQUIRED
@@ -134,10 +138,8 @@ class InteractionConnectorSpec extends ConnectorSpec with BeforeAndAfterAll with
       BAD_REQUEST,
       UNAUTHORIZED,
       FORBIDDEN,
-      REQUEST_TIMEOUT,
       CONFLICT,
       UNPROCESSABLE_ENTITY,
-      TOO_MANY_REQUESTS
     ).foreach { status =>
       s"return PermanentFailure when RSD returns $status" in new Test:
         stubStore(status)
@@ -147,6 +149,11 @@ class InteractionConnectorSpec extends ConnectorSpec with BeforeAndAfterAll with
 
     "return RetryableFailure on a transient connection reset" in new Test:
       stubConnectionReset()
+
+      await(store()) shouldBe RetryableFailure
+
+    "return RetryableFailure when the request times out" in new Test:
+      stubSlowResponse(delayMillis = 2000)
 
       await(store()) shouldBe RetryableFailure
 
