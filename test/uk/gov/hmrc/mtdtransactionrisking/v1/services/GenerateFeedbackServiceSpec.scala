@@ -20,7 +20,7 @@ import play.api.libs.json.{JsObject, JsValue, Json}
 import uk.gov.hmrc.http.HeaderCarrier
 import uk.gov.hmrc.mtdtransactionrisking.support.UnitSpec
 import uk.gov.hmrc.mtdtransactionrisking.utils.IdGenerator.CorrelationId
-import uk.gov.hmrc.mtdtransactionrisking.v1.mocks.connectors.{MockFeedbackConnector, MockInsightsConnector, MockRdsConnector, MockVatApiConnector}
+import uk.gov.hmrc.mtdtransactionrisking.v1.mocks.connectors.{MockInsightsConnector, MockRdsConnector, MockVatApiConnector}
 import uk.gov.hmrc.mtdtransactionrisking.v1.mocks.services.{MockInteractionService, MockNrsService, MockRdsAuthService}
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.auth.{IdentityData, RdsAuthCredentials}
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.errors.{DownstreamError, ErrorWrapper, ServiceUnavailableError}
@@ -37,7 +37,6 @@ class GenerateFeedbackServiceSpec
     extends UnitSpec,
       MockVatApiConnector,
       MockInsightsConnector,
-      MockFeedbackConnector,
       MockRdsConnector,
       MockRdsAuthService,
       MockInteractionService,
@@ -145,7 +144,6 @@ class GenerateFeedbackServiceSpec
       mockNrsService,
       mockVatApiConnector,
       mockInsightsConnector,
-      mockFeedbackConnector,
       mockRdsConnector
     )
 
@@ -289,21 +287,3 @@ class GenerateFeedbackServiceSpec
         MockRdsConnector.generateReport(vrn).returns(Future.successful(Left(ErrorWrapper(correlationId, ServiceUnavailableError))))
 
         await(generate()) shouldBe Left(ErrorWrapper(correlationId, ServiceUnavailableError))
-
-  "requestStubFeedback" when:
-
-    "the feedback stub responds successfully" should:
-      "return the feedback response" in new Test:
-        MockFeedbackConnector
-          .requestFeedback(insightsRequest)
-          .returns(Future.successful(Right(ResponseWrapper(correlationId, feedbackResponse))))
-
-        await(service.requestStubFeedback(vrn)) shouldBe Right(ResponseWrapper(correlationId, feedbackResponse))
-
-    "the feedback stub returns an error" should:
-      "pass the ErrorWrapper through" in new Test:
-        MockFeedbackConnector
-          .requestFeedback(insightsRequest)
-          .returns(Future.successful(Left(ErrorWrapper(correlationId, DownstreamError))))
-
-        await(service.requestStubFeedback(vrn)) shouldBe Left(ErrorWrapper(correlationId, DownstreamError))

@@ -22,7 +22,7 @@ import play.api.libs.json.Json
 import uk.gov.hmrc.http.HeaderCarrier
 import uk.gov.hmrc.mtdtransactionrisking.utils.IdGenerator.CorrelationId
 import uk.gov.hmrc.mtdtransactionrisking.utils.Logging
-import uk.gov.hmrc.mtdtransactionrisking.v1.connectors.{AcknowledgeConnector, RdsConnector}
+import uk.gov.hmrc.mtdtransactionrisking.v1.connectors.RdsConnector
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.auth.IdentityData
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.outcomes.ResponseWrapper
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.request.AcknowledgeRequest
@@ -37,13 +37,9 @@ import scala.concurrent.{ExecutionContext, Future}
 class AcknowledgeService @Inject() (rdsAuthService: RdsAuthService,
                                     rdsConnector: RdsConnector,
                                     interactionService: InteractionService,
-                                    nrsService: NrsService,
-                                    acknowledgeConnector: AcknowledgeConnector)(implicit ec: ExecutionContext)
+                                    nrsService: NrsService)(implicit ec: ExecutionContext)
     extends Logging:
-
-  def stubAcknowledge(request: AcknowledgeRequest)(implicit hc: HeaderCarrier, correlationId: CorrelationId): Future[ServiceOutcome[Unit]] =
-    acknowledgeConnector.acknowledge(request)
-
+  
   def acknowledge(request: AcknowledgeRequest,
                   identityData: Option[IdentityData],
                   userAuthToken: Option[String],

@@ -18,7 +18,6 @@ package uk.gov.hmrc.mtdtransactionrisking.v1.controllers
 
 import play.api.libs.json.JsValue
 import play.api.mvc.*
-import uk.gov.hmrc.mtdtransactionrisking.config.AppConfig
 import uk.gov.hmrc.mtdtransactionrisking.utils.IdGenerator.CorrelationId
 import uk.gov.hmrc.mtdtransactionrisking.utils.{IdGenerator, Logging}
 import uk.gov.hmrc.mtdtransactionrisking.v1.controllers.auth.VATAuthAction
@@ -34,7 +33,6 @@ import scala.concurrent.ExecutionContext
 class GenerateFeedbackController @Inject() (cc: ControllerComponents,
                                             generateFeedbackService: GenerateFeedbackService,
                                             authAction: VATAuthAction,
-                                            appConfig: AppConfig,
                                             clock: Clock)(implicit ec: ExecutionContext)
     extends BackendController(cc),
       Logging,
@@ -50,16 +48,14 @@ class GenerateFeedbackController @Inject() (cc: ControllerComponents,
 
         val submissionTimestamp = Instant.now(clock)
 
-        if appConfig.externalTestStubsEnabled then generateFeedbackService.requestStubFeedback(vrn).map(handleOutcome)
-        else
-          generateFeedbackService
-            .generateFeedback(
-              vrn = vrn,
-              body = request.body,
-              agentReferenceNumber = request.arn,
-              requestHeaders = request.headers.headers,
-              identityData = request.identityData,
-              userAuthToken = request.headers.get("Authorization"),
-              submissionTimestamp = submissionTimestamp
-            )
-            .map(handleOutcome)
+        generateFeedbackService
+          .generateFeedback(
+            vrn = vrn,
+            body = request.body,
+            agentReferenceNumber = request.arn,
+            requestHeaders = request.headers.headers,
+            identityData = request.identityData,
+            userAuthToken = request.headers.get("Authorization"),
+            submissionTimestamp = submissionTimestamp
+          )
+          .map(handleOutcome)

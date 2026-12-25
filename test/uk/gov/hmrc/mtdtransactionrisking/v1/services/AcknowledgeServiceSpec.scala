@@ -17,24 +17,23 @@
 package uk.gov.hmrc.mtdtransactionrisking.v1.services
 
 import controllers.Execution.trampoline
-import play.api.http.Status.BAD_REQUEST
 import play.api.libs.json.{JsNumber, JsString, Json}
 import uk.gov.hmrc.http.HeaderCarrier
 import uk.gov.hmrc.mtdtransactionrisking.support.UnitSpec
 import uk.gov.hmrc.mtdtransactionrisking.utils.IdGenerator.CorrelationId
-import uk.gov.hmrc.mtdtransactionrisking.v1.mocks.connectors.{MockAcknowledgeConnector, MockRdsConnector}
+import uk.gov.hmrc.mtdtransactionrisking.v1.mocks.connectors.MockRdsConnector
 import uk.gov.hmrc.mtdtransactionrisking.v1.mocks.services.{MockInteractionService, MockNrsService, MockRdsAuthService}
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.auth.{IdentityData, RdsAuthCredentials}
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.errors.{DownstreamError, ErrorWrapper}
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.outcomes.ResponseWrapper
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.request.AcknowledgeRequest
-import uk.gov.hmrc.mtdtransactionrisking.v1.models.response.{RdsAcknowledgeResponse, RdsOutput}
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.request.nrs.AssistReportAcknowledged
+import uk.gov.hmrc.mtdtransactionrisking.v1.models.response.{RdsAcknowledgeResponse, RdsOutput}
 
 import java.time.Instant
 import scala.concurrent.Future
 
-class AcknowledgeServiceSpec extends UnitSpec, MockAcknowledgeConnector, MockInteractionService, MockRdsAuthService, MockNrsService, MockRdsConnector:
+class AcknowledgeServiceSpec extends UnitSpec, MockInteractionService, MockRdsAuthService, MockNrsService, MockRdsConnector:
 
   implicit private val hc: HeaderCarrier = HeaderCarrier()
   implicit private val correlationId: CorrelationId = CorrelationId("test-correlation-id")
@@ -72,8 +71,7 @@ class AcknowledgeServiceSpec extends UnitSpec, MockAcknowledgeConnector, MockInt
       mockRdsAuthService,
       mockRdsConnector,
       mockInteractionService,
-      mockNrsService,
-      mockAcknowledgeConnector
+      mockNrsService
     )
 
   "acknowledge" should:
@@ -181,21 +179,3 @@ class AcknowledgeServiceSpec extends UnitSpec, MockAcknowledgeConnector, MockInt
           submissionTimestamp = submissionTimestamp
         )
       ) shouldBe Left(errorWrapper)
-
-  "requestStubAcknowledge" should:
-
-    "pass through a successful outcome from the connector" in new Test:
-      MockAcknowledgeConnector
-        .acknowledge(request)
-        .returns(Future.successful(Right(ResponseWrapper(correlationId, ()))))
-
-      await(service.stubAcknowledge(request)) shouldBe Right(ResponseWrapper(correlationId, ()))
-
-    "pass through an error outcome from the connector" in new Test:
-      private val errorWrapper = ErrorWrapper(correlationId, DownstreamError, rawStatus = Some(BAD_REQUEST))
-
-      MockAcknowledgeConnector
-        .acknowledge(request)
-        .returns(Future.successful(Left(errorWrapper)))
-
-      await(service.stubAcknowledge(request)) shouldBe Left(errorWrapper)

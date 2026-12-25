@@ -47,26 +47,11 @@ trait MockAppConfig extends MockFactory:
     def endpointsEnabled(version: String): CallHandler[Boolean] =
       (mockAppConfig.endpointsEnabled(_: String)).expects(version)
 
-    def externalTestStubsEnabled: CallHandler[Boolean] =
-      (() => mockAppConfig.externalTestStubsEnabled).expects()
-
-    def feedbackStubBaseUrl: CallHandler[String] =
-      (() => mockAppConfig.feedbackStubBaseUrl).expects()
-
-    def feedbackEnvironmentHeaders: CallHandler[Option[Seq[String]]] =
-      (() => mockAppConfig.feedbackEnvironmentHeaders).expects()
-
     def vatApiBaseUrl: CallHandler[String] =
       (() => mockAppConfig.vatApiBaseUrl).expects()
 
     def insightsProxyServiceBaseUrl: CallHandler[String] =
       (() => mockAppConfig.insightsProxyServiceBaseUrl).expects()
-
-    def acknowledgeStubBaseUrl: CallHandler[String] =
-      (() => mockAppConfig.acknowledgeStubBaseUrl).expects()
-
-    def acknowledgeEnvironmentHeaders: CallHandler[Option[Seq[String]]] =
-      (() => mockAppConfig.acknowledgeEnvironmentHeaders).expects()
 
     def rdsSubmitUrl: CallHandler[String] =
       (() => mockAppConfig.rdsSubmitUrl).expects()
