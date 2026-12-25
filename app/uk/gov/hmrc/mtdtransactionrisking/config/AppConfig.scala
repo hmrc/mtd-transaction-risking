@@ -34,13 +34,6 @@ trait AppConfig:
   def apiStatus(version: String): String
   def endpointsEnabled(version: String): Boolean
 
-  // External Test stubs
-  def externalTestStubsEnabled: Boolean
-  def feedbackStubBaseUrl: String
-  def feedbackEnvironmentHeaders: Option[Seq[String]]
-  def acknowledgeStubBaseUrl: String
-  def acknowledgeEnvironmentHeaders: Option[Seq[String]]
-
   // vat-api validation
   def vatApiBaseUrl: String
 
@@ -109,29 +102,7 @@ class AppConfigImpl @Inject() (config: ServicesConfig, configuration: Configurat
 
   def endpointsEnabled(version: String): Boolean =
     configuration.getOptional[Boolean](s"api.$version.endpointsEnabled").getOrElse(false)
-
-  // External Test stubs
-
-  val externalTestStubsEnabled: Boolean = features.isEnabled(ExternalTestStubsFeature)
-
-  lazy val feedbackStubBaseUrl: String =
-    config.baseUrl("feedback-stub") + configuration.get[String]("microservice.services.feedback-stub.submit-url")
-
-  val feedbackEnvironmentHeaders: Option[Seq[String]] =
-    configuration.getOptional[Seq[String]]("microservice.services.feedback-stub.environmentHeaders")
-
-  lazy val acknowledgeStubBaseUrl: String =
-    config.baseUrl("acknowledge-stub") + configuration.get[String]("microservice.services.acknowledge-stub.submit-url")
-
-  val acknowledgeEnvironmentHeaders: Option[Seq[String]] =
-    configuration.getOptional[Seq[String]]("microservice.services.acknowledge-stub.environmentHeaders")
-
-  // Startup check: read the stub URLs now so missing config fails the deploy, not the first request
-  if externalTestStubsEnabled then
-    logger.warn("External Test stubs are ENABLED: feedback and acknowledge return stubbed responses")
-    feedbackStubBaseUrl
-    acknowledgeStubBaseUrl
-
+  
   // vat-api validation
   private val vatApiConfig = configuration.get[Configuration]("microservice.services.vat-api")
 

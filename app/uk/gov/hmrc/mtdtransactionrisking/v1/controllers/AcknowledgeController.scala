@@ -17,7 +17,6 @@
 package uk.gov.hmrc.mtdtransactionrisking.v1.controllers
 
 import play.api.mvc.*
-import uk.gov.hmrc.mtdtransactionrisking.config.AppConfig
 import uk.gov.hmrc.mtdtransactionrisking.utils.IdGenerator.CorrelationId
 import uk.gov.hmrc.mtdtransactionrisking.utils.{IdGenerator, Logging}
 import uk.gov.hmrc.mtdtransactionrisking.v1.controllers.auth.VATAuthAction
@@ -37,7 +36,6 @@ class AcknowledgeController @Inject() (
     cc: ControllerComponents,
     acknowledgeService: AcknowledgeService,
     authAction: VATAuthAction,
-    appConfig: AppConfig,
     clock: Clock
 )(implicit ec: ExecutionContext)
     extends BackendController(cc),
@@ -61,10 +59,6 @@ class AcknowledgeController @Inject() (
             Future.successful(handleOutcomeUnit(Left(ErrorWrapper(internalCorrelationId, error))))
 
           case Right(acknowledgeRequest) =>
-            if appConfig.externalTestStubsEnabled then
-              logger.info(s"${internalCorrelationId.value}::[AcknowledgeController][acknowledgeReport] using stub path for reportId $reportId")
-              acknowledgeService.stubAcknowledge(acknowledgeRequest).map(handleOutcomeUnit)
-            else
               acknowledgeService
                 .acknowledge(
                   request = acknowledgeRequest,
