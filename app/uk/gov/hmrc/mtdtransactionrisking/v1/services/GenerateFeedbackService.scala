@@ -22,7 +22,7 @@ import play.api.libs.json.{JsValue, Json}
 import uk.gov.hmrc.http.HeaderCarrier
 import uk.gov.hmrc.mtdtransactionrisking.utils.IdGenerator.CorrelationId
 import uk.gov.hmrc.mtdtransactionrisking.utils.Logging
-import uk.gov.hmrc.mtdtransactionrisking.v1.connectors.{FeedbackConnector, InsightsConnector, RdsConnector, VatApiConnector}
+import uk.gov.hmrc.mtdtransactionrisking.v1.connectors.{InsightsConnector, RdsConnector, VatApiConnector}
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.auth.IdentityData
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.errors.{DownstreamError, ErrorWrapper}
 import uk.gov.hmrc.mtdtransactionrisking.v1.models.outcomes.ResponseWrapper
@@ -41,12 +41,8 @@ class GenerateFeedbackService @Inject() (rdsAuthService: RdsAuthService,
                                          nrsService: NrsService,
                                          vatApiConnector: VatApiConnector,
                                          insightsConnector: InsightsConnector,
-                                         feedbackStubConnector: FeedbackConnector,
                                          rdsConnector: RdsConnector)(implicit ec: ExecutionContext)
     extends Logging:
-
-  def requestStubFeedback(vrn: String)(implicit hc: HeaderCarrier, correlationId: CorrelationId): Future[ServiceOutcome[FeedbackResponse]] =
-    feedbackStubConnector.requestFeedback(InsightsRequest(vrn))
 
   def generateFeedback(
       vrn: String,

@@ -19,9 +19,6 @@ package uk.gov.hmrc.mtdtransactionrisking.config
 sealed trait Feature:
   val name: String
 
-case object ExternalTestStubsFeature extends Feature:
-  override val name: String = "external-test-stubs"
-
 case object NrsSubmissionFeature extends Feature:
   override val name: String = "nrs-submission"
 
